@@ -14,7 +14,7 @@
 | 前端生产构建 | — | ✅ 成功（vite build） | `cd frontend && npm run build` |
 | AI 全链路集成（**Mock 提供方**，非真实模型） | 8 | ✅ 全部通过 | `node scripts/ai-smoke-test.mjs`（后端指向 Mock 服务） |
 | AI 面板 E2E（**Mock 提供方**） | 16 | ✅ 全部通过 | `cd frontend && npm run test:e2e:ai` |
-| AI 真实联网调用 | 8 项脚本 | ⏳ 待配置 API Key 后执行 | `node scripts/ai-smoke-test.mjs` |
+| AI 真实模型（**DeepSeek deepseek-chat**，2026-12-29） | 8 项接口 + 浏览器面板总结/问答 | ✅ 全部通过 | `node scripts/ai-smoke-test.mjs` + 手动/Playwright 面板验证 |
 | Docker Compose 构建/运行 | — | ⏳ 本机无 Docker，未执行 | `docker compose up -d --build` |
 
 > 后端 JUnit 测试使用独立测试库 `whiteboard_test`（`application-test.properties` 自动创建与建表），不污染开发库。
@@ -115,7 +115,28 @@ BUILD SUCCESS
 1. ShareView 模板使用了 `setTool/undo/redo/deleteActiveElement`，但脚本未从画布 composable 解构 → 通过分享链接进入编辑模式时工具栏按钮无效（此前该路径从未在浏览器中验证）。已补齐解构。
 2. 画布 composable 在切换工具时 `canvas.off('mouse:move')` 会连带移除远端光标监听 → 实际使用中光标不会广播。已改为切换工具后重新绑定光标监听，主 E2E 增加光标断言。
 
-## 5-2. AI 全链路验证（Mock 提供方，非真实模型）
+## 5-2. 真实模型验证（DeepSeek，2026-12-29）
+
+用户在本地 `application-local.properties` 配置了真实 `ai.api-key`（DeepSeek，`ai.base-url=https://api.deepseek.com`，`ai.model=deepseek-chat`；该文件被 gitignore，未进入仓库）。后端重启后验证：
+
+**后端接口（`node scripts/ai-smoke-test.mjs`，8 项全部通过）**
+- `/ai/status` → `configured=true, model=deepseek-chat, baseUrl=https://api.deepseek.com`
+- 总结：返回主题/要点/结论/待办（基于 4 个文本对象）
+- 结合白板问答：回答准确还原白板中的目标、待办与风险
+- 思维导图：返回 23 个合法节点（无重复 id、父节点存在、无环）
+- 内容生成（flow）：返回 12 个对象
+- 整理：3 组预览 → 应用 moved=4，对象仍全部存在
+
+**浏览器 AI 面板（Edge headless 真实操作，真实模型）**
+- 面板无“未配置”提示
+- 点击“总结当前白板” → 展示标题“真实 AI 面板验证”、6 条要点
+- “问答”发送“这个白板讲了什么？” → 回复准确概括白板三条内容（真实模型输出）
+
+截图：`docs/screenshots/09-ai-real-deepseek.png`。
+
+> 说明：本次调用产生少量 DeepSeek API 用量。AI 问答回复按纯文本展示（Markdown 标记不渲染）；Mock 全链路验证（见 5-3）仍保留，用于无 Key 环境回归。
+
+## 5-3. AI 全链路验证（Mock 提供方，非真实模型）
 
 开发机没有真实模型 API Key，因此使用仓库自带的 **确定性 OpenAI 兼容 Mock 服务** `scripts/mock-llm-server.mjs` 验证完整链路（配置读取 → HTTP 调用 → OpenAI 响应解析 → JSON 结构校验 → 前端渲染/预览/应用）。**该验证不代表真实模型输出质量**，真实模型请在配置 `AI_API_KEY` 后执行 `scripts/ai-smoke-test.mjs`。
 
@@ -168,7 +189,7 @@ AI_API_KEY=mock-test-key AI_BASE_URL=http://127.0.0.1:8099 <启动后端>
 | 已登录非成员通过 editor 分享链接可编辑；viewer 成员只读 | ✅ | 分享权限 E2E（13 项）+ API/WS 测试 |
 | 两个用户实时看到操作；成员在线显示；断线重连 | ✅ | WS 测试（pendingOps 补发）+ 浏览器 E2E（强制断线→自动重连→全量恢复→继续同步）+ WebSocketIntegrationTest |
 | 不同白板消息不串 | ✅ | WS 测试 |
-| AI 总结 / 问答 / 导图 / 内容生成 / 整理预览应用（真实模型） | ⏳ 真实模型待 API Key；**全链路（Mock 提供方）✅** | Mock 全链路 8 项 + AI 面板 E2E 16 项 + AiServiceTest/AiClientTest；配置 `AI_API_KEY` 后运行 `scripts/ai-smoke-test.mjs` 完成真实模型验证 |
+| AI 总结 / 问答 / 导图 / 内容生成 / 整理预览应用（真实模型） | ✅ | 真实 DeepSeek 验证：后端 8 项 + 浏览器面板总结/问答（见 5-2）；Mock 全链路 8 项 + AI 面板 E2E 16 项 + AiServiceTest/AiClientTest |
 | AI 调用失败系统不崩溃、未配置有明确提示 | ✅ | E2E（未配置提示）+ AiClientTest（429/500/未配置） |
 | 模型输出结构校验（id/坐标/成环） | ✅ | AiServiceTest |
 | API Key 不出现在前端/仓库/日志 | ✅ | 配置走环境变量；仓库扫描无 Key；前端无 Key；status 不返回 Key；日志不打印 Key |
@@ -182,7 +203,7 @@ AI_API_KEY=mock-test-key AI_BASE_URL=http://127.0.0.1:8099 <启动后端>
 
 ## 7. 已知未验证项（如实记录）
 
-1. **AI 真实模型联网调用**：开发机无 `AI_API_KEY`，未实际请求真实模型服务；已用 Mock 提供方验证后端接口全链路（8 项）与 AI 面板浏览器 E2E（16 项），并完成 Mock HTTP 请求/错误映射的单测。配置 Key 后执行 `scripts/ai-smoke-test.mjs` 即可完成真实模型验证（模型语义质量需届时评估）。
+1. ~~AI 真实模型联网调用~~ **已验证**（2026-12-29，DeepSeek `deepseek-chat`）：后端 8 项 + 浏览器面板真实总结/问答通过，见 5-2 节。后续若更换模型提供商，可重新运行 `scripts/ai-smoke-test.mjs` 回归。
 2. **Docker 构建/Compose 运行**：开发机未安装 Docker，未实际执行；已在安装 Docker 的环境需验证 `docker compose up -d --build`。
 3. **公网部署与 HTTPS**：无服务器/域名，未执行。
 4. **多人同时修改同一对象**：采用对象级最后写入生效，未做并发时序专项压测。

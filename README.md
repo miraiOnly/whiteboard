@@ -219,7 +219,7 @@ node scripts/ai-smoke-test.mjs
 
 脚本会依次验证：AI 总结 → 结合白板问答 → 思维导图 → 内容生成 → 整理预览并应用，并打印结果。
 
-> 说明：本仓库交付时开发机没有可用的模型 API Key，因此 AI 的真实联网调用**未在本机实际执行**；已通过 Mock HTTP Server 测试了请求/响应/错误处理链路，并提供了上述一键验证脚本。请配置 Key 后运行该脚本确认。
+> 说明：开发机最初没有模型 API Key，因此先用 Mock 提供方验证了完整链路；**随后已配置真实 DeepSeek API（`deepseek-chat`）完成验证**：后端 AI 接口 8 项全部通过（总结、结合白板问答、23 节点思维导图、12 对象流程图、整理预览→应用），浏览器 AI 面板的真实总结与问答也已通过（见 `docs/screenshots/09-ai-real-deepseek.png` 与 `docs/TESTING.md` 5-2 节）。本地 Key 只写在被 gitignore 的 `application-local.properties` 中，未进入仓库。
 
 **无 Key 时的全链路集成验证（Mock 提供方）**：仓库自带一个确定性的 OpenAI 兼容 Mock 服务，用于验证“后端配置 → HTTP 调用 → JSON 解析与校验 → 前端 AI 面板渲染/预览/应用”的完整链路（不代表真实模型效果）：
 
@@ -246,6 +246,7 @@ cd frontend && npm run test:e2e:ai        # AI 面板浏览器 E2E（16 项）
 | WebSocket 协作（房间/广播/去重/权限/隔离/重放） | 23 | `node scripts/ws-collab-test.mjs` | ✅ 全部通过 |
 | 浏览器 E2E（注册→绘图→保存→分享→双端协作→断线重连→远端光标→AI 面板） | 31 | `cd frontend && npm run test:e2e`（需后端 + dev server） | ✅ 全部通过 |
 | 分享权限 E2E（editor 分享链接编辑 / viewer 成员只读 / 非成员拒绝） | 13 | `cd frontend && npm run test:e2e:share`（需后端 + dev server） | ✅ 全部通过 |
+| AI 真实模型验证（**DeepSeek deepseek-chat**，2026-12-29） | 8 项接口 + 浏览器面板总结/问答 | `node scripts/ai-smoke-test.mjs` | ✅ 全部通过 |
 | AI 全链路集成（**Mock 提供方**，非真实模型） | 8 | `node scripts/ai-smoke-test.mjs` | ✅ 全部通过 |
 | AI 面板 E2E（**Mock 提供方**） | 16 | `cd frontend && npm run test:e2e:ai` | ✅ 全部通过 |
 | 前端生产构建 | — | `cd frontend && npm run build` | ✅ 通过 |
@@ -285,9 +286,13 @@ docker compose up -d --build
 |---|---|---|
 | ![编辑器](docs/screenshots/03-editor.png) | ![分享管理](docs/screenshots/05-share-dialog.png) | ![AI 面板](docs/screenshots/07-ai-panel.png) |
 
+| AI 真实模型（DeepSeek）总结 + 问答 |
+|---|
+| ![AI 真实模型](docs/screenshots/09-ai-real-deepseek.png) |
+
 ## 已知问题与后续优化
 
-1. **AI 真实调用需自备 Key**：本机未配置，已通过 Mock 测试与验证脚本保证可验证性（见上）。
+1. **AI 真实调用已验证**：真实 DeepSeek API（`deepseek-chat`）验证通过；部署时仍需配置你自己的 `AI_API_KEY`（成本与额度由你的模型账号决定）。AI 问答回复按纯文本展示，Markdown 标记（如 `**加粗**`）不会渲染为样式。
 2. **Docker 未在本机实际构建**：Docker 未安装；文件已按标准结构编写，需在安装 Docker 的环境执行 `docker compose up -d --build` 验证。
 3. **公网部署未执行**：需要云服务器 + 域名；步骤见 [docs/DEPLOY.md](docs/DEPLOY.md)。
 4. 协作冲突策略为「对象级最后写入生效」，未引入 CRDT/OT；同一对象并发编辑以最后到达的 `object:modified` 为准（适合本项目规模）。

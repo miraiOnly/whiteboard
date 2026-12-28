@@ -110,9 +110,14 @@ AI 模块是后端独立的 `com.mirai.whiteboard.ai` 包，前端通过 `AIPane
 
 ## 6. 验证方式
 
-### 6.1 真实模型调用（需 API Key）
+### 6.1 真实模型调用（已用 DeepSeek 验证，2026-12-29 ✅）
 
-开发机交付时没有可用 API Key，因此真实联网调用未在本机执行。配置后运行：
+开发机最初没有 API Key；随后用户配置了真实 DeepSeek Key（`application-local.properties` 中的 `ai.api-key`，该文件被 gitignore），重启后端后完成验证：
+
+- 后端 `scripts/ai-smoke-test.mjs` **8 项全部通过**：status=configured（deepseek-chat）、总结、结合白板问答、思维导图 23 节点、内容生成 12 对象、整理 3 组预览→应用 moved=4；
+- 浏览器 AI 面板真实总结（标题“真实 AI 面板验证”，6 条要点）与问答（准确概括白板三条内容）通过，截图 `docs/screenshots/09-ai-real-deepseek.png`。
+
+更换提供商或模型后可重新运行：
 
 ```bash
 node scripts/ai-smoke-test.mjs
@@ -150,3 +155,4 @@ cd frontend && npm run test:e2e:ai        # AI 面板 E2E 16 项通过
 - 整理只做分组平移，不去重、不自动避让重叠
 - 模型可能给出语义不合理的分组，需用户预览确认
 - 未实现多轮会话记忆持久化（历史由前端每次携带最近 8 条）
+- AI 问答回复按纯文本展示，Markdown 标记（如 `**加粗**`、`- 列表`）不会渲染为富文本样式
