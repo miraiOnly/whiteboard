@@ -1,111 +1,286 @@
-# 在线白板（带存档+分享+实时同步）
+# AI 协作白板（Java 全栈项目）
 
-## 一、项目介绍
-轻量级本地部署的白板工具，支持使用多种工具绘图、存档管理、分享、离线使用（点击保存后将在网络恢复后自动存储）功能，以及分享链接的保存后实时内容同步。
+一个基于 **Vue 3 + Fabric.js + Spring Boot 4 + MySQL + WebSocket + 大语言模型** 的在线协作白板系统。
+在原 Node.js 白板项目（[miraiOnly/whiteboard](https://github.com/miraiOnly/whiteboard)）基础上，完成后端整体迁移到 Java，并新增用户体系、权限管理、多人在线实时协作、AI 白板助手与 Docker 部署能力。
 
-## 二、核心功能
-- 绘图工具：画笔、橡皮擦、文本、矩形、圆形、线段
-- 样式自定义：画笔颜色、粗细调整，支持虚线绘制
-- 画布操作：Ctrl+滚轮缩放、Alt+拖动平移、撤销（Ctrl+Z）/重做（Ctrl+Y）
-- 存档管理：创建、加载、删除白板，本地文件持久化（重启不丢数据）
-- 分享：生成可分享链接
-- 实时同步：分享后，观众可实时查看白板最新保存的内容
-- 快捷键支持：工具切换、撤销重做等操作支持快捷键，提升效率
+![编辑器界面](docs/screenshots/03-editor.png)
 
-## 三、环境要求
-- 运行环境：Node.js ≥ 14.x（本机版本 v24.11.1，可执行 `node -v` 查看版本）
-- 前端框架：Vue 3（Vite 构建）
-- 包管理器：npm（默认自带，无需额外安装）
+## 目录
 
-## 四、快速启动步骤
+- [功能特性](#功能特性)
+- [技术栈](#技术栈)
+- [系统架构](#系统架构)
+- [项目结构](#项目结构)
+- [本地启动](#本地启动)
+- [数据库](#数据库)
+- [AI 配置（重要）](#ai-配置重要)
+- [测试](#测试)
+- [Docker 部署](#docker-部署)
+- [API 与协议文档](#api-与协议文档)
+- [截图](#截图)
+- [已知问题与后续优化](#已知问题与后续优化)
 
-### 1. 项目目录结构
-将所有文件按以下结构存放（无需手动创建 .json 文件，会自动生成）：
+## 功能特性
+
+**画布（保留并增强原项目能力）**
+- 画笔、橡皮擦、文本、便签、矩形、圆形、线段；颜色 / 粗细 / 虚线样式
+- 撤销 / 重做（Ctrl+Z / Ctrl+Y）、Ctrl+滚轮缩放、Alt+拖动平移、Delete 删除选中
+- 自动保存 + 手动保存、刷新恢复、离线保存队列（网络恢复后自动同步）
+- 画布内容为 Fabric.js JSON，完整保存与恢复；每个对象带稳定 `id` 用于协作同步
+
+**用户与权限**
+- 注册 / 登录（BCrypt 密码哈希 + JWT 无状态认证），登录态持久化
+- 个人白板首页：创建、重命名、删除、分享、成员管理
+- 角色模型：`owner` / `editor` / `viewer`，**全部在后端强制校验**
+- 分享链接支持角色（只读/可编辑）、有效期（永久/1/7/30 天）、撤销
+- 历史匿名白板首次被登录用户访问时自动认领，不丢老数据
+
+**多人实时协作**
+- WebSocket `/ws`：白板房间、在线成员、加入/离开通知
+- 画布操作按事件广播：`object:added` / `object:modified` / `object:removed` / `canvas:cleared` + 光标位置
+- `eventId` 服务端与客户端双重去重；发送者只收到 ack，不会回环
+- 断线自动重连 + 重连后全量拉取 + `pendingOps` 补发
+- 房间隔离；viewer 与匿名用户无法发送编辑事件；在线成员头像 + 远端光标
+
+**AI 白板助手（真实接入 OpenAI 兼容大模型）**
+- 白板总结（主题/核心观点/结论/待办）
+- 结合白板上下文的 AI 问答
+- 思维导图生成：AI 返回 {节点, 父子关系} → 前端绘制可编辑节点与连线
+- 内容生成：便签 / 流程图 / 学习计划 / 知识点结构（全部为可编辑 Fabric 对象）
+- 智能整理：先返回结构化方案（分组 + 目标位置）→ 前端预览 → 用户确认后应用
+- 安全：API Key 只放后端环境变量；画布内容先经过结构化提炼再发送（不传坐标/路径细节）；模型返回 JSON 严格校验（对象 id、坐标范围、节点成环等）；按用户限流
+- 未配置 Key 时接口返回明确错误（不会伪造成功）
+
+## 技术栈
+
+| 层 | 技术 |
+|---|---|
+| 前端 | Vue 3.5、Vue Router 4、Fabric.js 6、Vite 7 |
+| 后端 | Java 25、Spring Boot 4.1.2、Spring Security 7、Spring WebSocket、MyBatis 4.1、JJWT 0.12 |
+| 数据库 | MySQL 8（JSON 类型存画布内容） |
+| AI | OpenAI 兼容 `/chat/completions` 接口（默认 DeepSeek `deepseek-chat`，可配置） |
+| 部署 | Docker / Docker Compose / Nginx |
+| 测试 | JUnit 5 + Mockito + MockMvc；Node 脚本（API/WS/AI）；Playwright + Edge（浏览器 E2E） |
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    subgraph Browser["浏览器"]
+        UI["Vue3 前端\n(编辑器/首页/分享页/AI面板)"]
+        Fabric["Fabric.js 画布"]
+        UI --- Fabric
+    end
+
+    subgraph Docker["Docker Compose"]
+        Nginx["Nginx\n静态资源 + /api + /ws 反向代理"]
+        Backend["Spring Boot 4 后端\nController / Service / Security"]
+        WS["WebSocket /ws\n房间 + 广播"]
+        DB[("MySQL 8\nusers / whiteboards /\nwhiteboard_members / whiteboard_shares")]
+        Backend --- WS
+        Backend --> DB
+    end
+
+    LLM["大模型 API\nDeepSeek / OpenAI 兼容"]
+
+    UI -- "HTTPS: REST /api/**" --> Nginx
+    UI -- "WSS: 实时协作 + 光标" --> Nginx
+    Nginx --> Backend
+    Nginx --> WS
+    Backend -- "HTTP: /chat/completions\n(仅服务端, Key 在服务端)" --> LLM
 ```
-白板项目/
-├── README.md                       # 本说明文件
-├── whiteboard-backend              # 后端服务文件
-├── whiteboard-frontend--template   # 前端界面实现文件
+
+数据流要点：
+- **画布持久化**：前端自动保存整份 Fabric JSON（`PUT /api/boards/{id}/content`）→ MySQL JSON 列；
+- **实时协作**：本地操作生成事件 → WebSocket 广播 → 其他客户端按 `id` 增量应用；
+- **重连一致性**：重连先 HTTP 拉取全量状态，再重放服务器保存后的 `pendingOps`（事件幂等）；
+- **AI**：后端读取已保存画布 → 提炼文本上下文 → 调模型 → 校验 JSON → 返回前端；整理应用由后端落库并通知客户端 reload。
+
+## 项目结构
+
+```
+whiteboard/
+├── backend/                     Java Spring Boot 4 后端
+│   ├── src/main/java/com/mirai/whiteboard/
+│   │   ├── controller/          HTTP 接口（Auth/Board/Share/AI/Legacy 兼容）
+│   │   ├── service/             业务逻辑（认证/白板/分享/成员/权限/协作）
+│   │   ├── mapper/              MyBatis Mapper + JsonMapTypeHandler
+│   │   ├── entity/              数据库实体
+│   │   ├── dto/                 请求/响应 DTO（record + 参数校验）
+│   │   ├── security/            JWT 生成/解析/过滤/上下文
+│   │   ├── websocket/           握手鉴权 + 消息处理器
+│   │   ├── ai/                  AI 客户端、上下文提炼、内容/导图/整理校验
+│   │   ├── config/              Security / CORS / 配置属性
+│   │   ├── exception/           统一异常处理
+│   │   └── common/              ApiResponse 统一响应
+│   ├── src/main/resources/      application.properties（环境变量驱动）
+│   ├── src/test/                JUnit 测试（41 个）
+│   └── Dockerfile
+├── frontend/                    Vue 3 + Fabric.js 前端
+│   ├── src/views/               Login / Register / Home / Editor / Share
+│   ├── src/components/          AIPanel / ShareDialog / MembersDialog / Toast
+│   ├── src/composables/         useEditorCanvas（画布核心）/ useToast
+│   ├── src/api/                 http.js / ws.js
+│   ├── src/stores/              auth.js
+│   ├── e2e/browser-test.mjs     Playwright 浏览器 E2E
+│   ├── nginx.conf / Dockerfile
+├── db/init.sql                  建表 + 旧库迁移脚本（幂等）
+├── docs/                        API / WebSocket / AI / 部署 / 测试 / 架构 / 审计报告
+├── scripts/                     API 冒烟 / WS 协作 / AI 真实调用 验证脚本
+├── docker-compose.yml
+├── .env.example
+└── README.md
 ```
 
-### 2. 安装依赖
-#### （1）安装后端依赖
-打开终端，进入项目根目录（`whiteboard-backend` 文件夹），打开终端执行命令：
+## 本地启动
+
+### 0. 环境要求
+
+- JDK 25（项目自带 Maven Wrapper，无需安装 Maven）
+- Node.js 20+（本项目使用 24）
+- MySQL 8.0（或 Docker）
+
+### 1. 初始化数据库
+
 ```bash
+mysql -uroot -p < db/init.sql
+```
+
+脚本会创建 `whiteboard_db`、四张表，并对已有旧库做幂等迁移（补 `owner_id`、分享角色/有效期等字段）。
+
+### 2. 配置本地环境变量
+
+后端默认读取环境变量（数据库密码不入库）。本地开发可在 `backend/src/main/resources/application-local.properties` 中配置（**该文件已被 .gitignore 排除**）：
+
+```properties
+spring.datasource.username=root
+spring.datasource.password=你的MySQL密码
+app.jwt.secret=local-dev-secret-please-change
+```
+
+或者使用环境变量：`DB_USERNAME`、`DB_PASSWORD`、`JWT_SECRET`。
+
+### 3. 启动后端
+
+```bash
+cd backend
+# Windows
+.\mvnw.cmd -Dspring-boot.run.profiles=local spring-boot:run
+# macOS / Linux
+./mvnw -Dspring-boot.run.profiles=local spring-boot:run
+```
+
+后端启动在 `http://localhost:8080`。
+
+### 4. 启动前端
+
+```bash
+cd frontend
 npm install
-```
-
-#### （2）安装前端依赖
-进入 `whiteboard-frontend--template` 文件夹（前端代码目录），执行命令：
-```bash
-npm install
-```
-
-### 3. 启动项目
-#### （1）启动后端服务
-在项目根目录执行命令：
-```bash
-node server.js
-```
-启动成功提示：
-```
-后端运行在 http://localhost:3000
-API测试：http://localhost:3000/api/whiteboards
-WebSocket服务启动：ws://localhost:3000
-```
-
-#### （2）启动前端服务
-进入 `whiteboard-frontend--template` 文件夹，打开终端执行命令：
-```bash
 npm run dev
 ```
-启动成功提示（此处以8080端口为例，可能用户实际为其他端口）：
+
+打开 `http://localhost:5173`。Vite 已配置把 `/api` 与 `/ws` 代理到 `http://localhost:8080`。
+
+> 生产构建：`npm run build` → `frontend/dist/`。
+
+## 数据库
+
+| 表 | 说明 |
+|---|---|
+| `users` | 用户：用户名、BCrypt 密码哈希、邮箱、创建时间 |
+| `whiteboards` | 白板：`board_id`、标题、`owner_id`、`content`(JSON)、创建/更新时间 |
+| `whiteboard_members` | 成员关系：`board_id + user_id` 唯一，`role` = owner/editor/viewer |
+| `whiteboard_shares` | 分享链接：`role`、`expires_at`、`revoked`、创建人 |
+
+ER 图与说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+
+## AI 配置（重要）
+
+AI 模块**已经完整实现并接入真实 OpenAI 兼容大模型调用**，但需要你在后端配置 API Key 才会真正生效（本仓库不包含任何密钥）：
+
+```bash
+# 后端环境变量
+AI_API_KEY=sk-xxxxxxxxxxxxxxxx        # 必填，DeepSeek / OpenAI 等兼容服务
+AI_BASE_URL=https://api.deepseek.com  # 可选，默认 DeepSeek
+AI_MODEL=deepseek-chat                # 可选，默认 deepseek-chat
+AI_TIMEOUT_SECONDS=120                # 可选
 ```
-  VITE v7.2.2  ready in 422 ms
 
-  ➜  Local:   http://localhost:8080/
-  ➜  Network: http://192.168.137.1:8080/
-  ➜  Network: http://10.133.136.105:8080/
-  ➜  press h + enter to show help
+- 本地：写入 `application-local.properties` 或系统环境变量后重启后端；
+- Docker：写入项目根目录 `.env` 后 `docker compose up -d backend`（会重建容器）；
+- 未配置时：`GET /api/ai/status` 返回 `configured=false`，AI 接口返回 `503` 和明确提示，前端 AI 面板会显示配置说明。
+
+**真实调用验证步骤**（配置 Key 并重启后端后）：
+
+```bash
+node scripts/ai-smoke-test.mjs
 ```
 
-#### （3）访问应用
-打开浏览器，输入地址：`http://localhost:XXXX`，即可使用白板应用。（此处实际网页为前端提示的Local网页）
+脚本会依次验证：AI 总结 → 结合白板问答 → 思维导图 → 内容生成 → 整理预览并应用，并打印结果。
 
-## 五、使用教程
+> 说明：本仓库交付时开发机没有可用的模型 API Key，因此 AI 的真实联网调用**未在本机实际执行**；已通过 Mock HTTP Server 测试了请求/响应/错误处理链路，并提供了上述一键验证脚本。请配置 Key 后运行该脚本确认。
 
-### 1. 基础操作
-- 切换工具：点击工具栏对应的按钮（选择、画笔、橡皮擦等）
-- 调整样式：通过工具栏的颜色选择器、大小输入框调整，勾选「虚线」可画虚线
-- 选中/移动元素：使用「选择工具」点击元素，拖动即可移动
-- 删除元素：选中元素后，点击「删除选中」按钮或按 Delete 键
+详细设计见 [docs/AI.md](docs/AI.md)。
 
-### 2. 存档管理
-- 新建白板：点击「+ 创建新白板」，生成空白画布
-- 保存白板：编辑完成后，点击「保存白板」，数据自动持久化
-- 加载存档：在存档列表中，找到目标白板点击「导入」
-- 删除存档：在存档列表中，点击目标白板的「删除」按钮（不可恢复）
+## 测试
 
-### 3. 分享链接
-1. 必须先点击「保存白板」（新白板需先保存才能生成分享链接）
-2. 点击「生成分享链接」
-3. 点击输入框即可复制分享链接
-4. 他人访问：打开链接即可查看，每次保存白板后会自动刷新被分享者白板
+| 测试 | 数量 | 命令 | 结果 |
+|---|---|---|---|
+| 后端 JUnit（认证/白板/权限/协作/AI 校验） | 41 | `cd backend && mvnw test`（需设置 `DB_PASSWORD`） | ✅ 全部通过 |
+| API 冒烟（注册登录/CRUD/越权/分享/旧接口兼容） | 52 | `node scripts/api-smoke-test.mjs` | ✅ 全部通过 |
+| WebSocket 协作（房间/广播/去重/权限/隔离/重放） | 23 | `node scripts/ws-collab-test.mjs` | ✅ 全部通过 |
+| 浏览器 E2E（注册→绘图→保存→分享→双端协作→AI 面板） | 28 | `cd frontend && npm run test:e2e`（需后端 + dev server） | ✅ 全部通过 |
+| 前端生产构建 | — | `cd frontend && npm run build` | ✅ 通过 |
 
-### 4. 常用快捷键
-| 快捷键       | 功能                 |
-|--------------|----------------------|
-| Ctrl + Z     | 撤销上一步操作       |
-| Ctrl + Y     | 重做上一步操作       |
-| Alt + V            | 切换到选择工具       |
-| Alt + P            | 切换到画笔工具       |
-| Alt + E            | 切换到橡皮擦工具     |
-| Alt + T            | 切换到文本工具       |
-| Alt + R            | 切换到矩形工具       |
-| Alt + C            | 切换到圆形工具       |
-| Alt + L            | 切换到线段工具       |
-| Delete       | 删除选中的元素       |
+测试细节与记录见 [docs/TESTING.md](docs/TESTING.md)。
 
-## 六、注意事项
-1. 跨域限制：默认仅允许本地（localhost:5173/8080/3000）访问，外网使用需修改 `server.js` 中 `cors` 配置
-2. 端口占用：若 3000 端口被占用，修改 `server.js` 中的 `port` 变量（如改为 3001）
+## Docker 部署
+
+```bash
+cp .env.example .env      # 修改数据库密码、JWT_SECRET、AI_API_KEY
+docker compose up -d --build
+```
+
+访问 `http://localhost`（或 `.env` 中 `WEB_PORT` 指定端口）。架构：Nginx（前端 + 反向代理）→ Spring Boot（8080，内部）→ MySQL（数据卷持久化）。WebSocket 已配置升级代理。
+
+> 说明：开发机未安装 Docker，`docker-compose.yml` 与 Dockerfile 已按上述结构编写但**未在本机实际构建验证**；公网部署同样需要你提供服务器/域名。完整步骤见 [docs/DEPLOY.md](docs/DEPLOY.md)。
+
+## API 与协议文档
+
+- [docs/API.md](docs/API.md) — REST 接口（含请求/响应示例、权限要求）
+- [docs/WEBSOCKET.md](docs/WEBSOCKET.md) — WebSocket 消息协议
+- [docs/AI.md](docs/AI.md) — AI 模块设计、提示词策略、JSON 校验
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — 架构图、ER 图、关键设计决策
+- [docs/DEPLOY.md](docs/DEPLOY.md) — 本地/Docker/公网部署、HTTPS、备份、排障
+- [docs/TESTING.md](docs/TESTING.md) — 测试报告与安全检查
+- [docs/AUDIT.md](docs/AUDIT.md) — 迁移前的项目审计报告
+
+兼容旧接口：`/api/whiteboards`、`/api/whiteboard?id=`、`/api/whiteboard/new`、`/api/whiteboard/save`、`/api/whiteboard/{id}`(DELETE)、`/api/whiteboard/generate-share`、`/api/whiteboard/get-by-share` 均保留（走新鉴权与权限校验）。
+
+## 截图
+
+| 登录 | 首页 | 分享查看 |
+|---|---|---|
+| ![登录](docs/screenshots/01-login.png) | ![首页](docs/screenshots/04-home-boards.png) | ![分享](docs/screenshots/06-share-view.png) |
+
+| 编辑器 | 分享管理 | AI 面板 |
+|---|---|---|
+| ![编辑器](docs/screenshots/03-editor.png) | ![分享管理](docs/screenshots/05-share-dialog.png) | ![AI 面板](docs/screenshots/07-ai-panel.png) |
+
+## 已知问题与后续优化
+
+1. **AI 真实调用需自备 Key**：本机未配置，已通过 Mock 测试与验证脚本保证可验证性（见上）。
+2. **Docker 未在本机实际构建**：Docker 未安装；文件已按标准结构编写，需在安装 Docker 的环境执行 `docker compose up -d --build` 验证。
+3. **公网部署未执行**：需要云服务器 + 域名；步骤见 [docs/DEPLOY.md](docs/DEPLOY.md)。
+4. 协作冲突策略为「对象级最后写入生效」，未引入 CRDT/OT；同一对象并发编辑以最后到达的 `object:modified` 为准（适合本项目规模）。
+5. AI 整理的“目标位置”为组内相对布局整体平移到目标，不具备自动去重重叠能力。
+6. 便签（Fabric Group）内的文本不支持双击就地编辑（可拖动/删除/重建）。
+7. 撤销/重做仅针对本端历史；远端事件不进入本地撤销栈，撤销后会以全量覆盖方式同步给其他人。
+8. 图片上传/贴图未实现（原项目也无此功能）。
+9. 历史提交中包含原仓库的 `node_modules`（已从当前树删除，但 Git 历史仍有体积），如需瘦身可用 `git filter-repo` 清理历史。
+10. 单实例内存房间：多实例部署需引入 Redis Pub/Sub 等，当前面向单机部署。
+
+## License
+
+原项目未声明 License；本仓库延续其用途，仅用于学习/展示。

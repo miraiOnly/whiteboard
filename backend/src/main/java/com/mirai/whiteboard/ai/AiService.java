@@ -223,7 +223,7 @@ public class AiService {
 
         String content = aiClient.chat(messages(system, user), true);
         Map<String, Object> raw = parseJsonObject(content);
-        Map<String, Object> plan = validateOrganizePlan(raw, board.getContent());
+        Map<String, Object> plan = validateOrganizePlan(raw, board.getContent(), true);
         plan.put("boardId", req.boardId());
         return plan;
     }
@@ -240,7 +240,7 @@ public class AiService {
             throw BizException.badRequest("缺少整理方案");
         }
         Map<String, Object> content = deepCopy(board.getContent());
-        Map<String, Object> plan = validateOrganizePlan(req.plan(), content);
+        Map<String, Object> plan = validateOrganizePlan(req.plan(), content, false);
 
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> groups = (List<Map<String, Object>>) plan.get("groups");
@@ -290,10 +290,13 @@ public class AiService {
 
     // ---------------- 校验 ----------------
 
-    private Map<String, Object> validateOrganizePlan(Map<String, Object> raw, Map<String, Object> content) {
+    private Map<String, Object> validateOrganizePlan(Map<String, Object> raw, Map<String, Object> content,
+                                                     boolean fromModel) {
         Object groupsObj = raw.get("groups");
         if (!(groupsObj instanceof List<?> groupList)) {
-            throw BizException.aiError("AI 返回的整理方案格式不正确，请重试");
+            throw fromModel
+                    ? BizException.aiError("AI 返回的整理方案格式不正确，请重试")
+                    : BizException.badRequest("整理方案的格式不正确");
         }
         List<Map<String, Object>> groups = new ArrayList<>();
         Set<String> usedIds = new HashSet<>();
@@ -330,7 +333,9 @@ public class AiService {
             }
         }
         if (groups.isEmpty()) {
-            throw BizException.aiError("AI 未能给出有效的整理方案，请重试");
+            throw fromModel
+                    ? BizException.aiError("AI 未能给出有效的整理方案，请重试")
+                    : BizException.badRequest("整理方案中没有当前白板的有效对象");
         }
         Map<String, Object> plan = new LinkedHashMap<>();
         plan.put("groups", groups);
