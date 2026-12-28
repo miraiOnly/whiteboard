@@ -225,11 +225,47 @@ class AiServiceTest {
         List<Map<String, Object>> after = CanvasContextExtractor.objects(captor.getValue());
         Map<String, Object> o1 = after.stream().filter(o -> "o1".equals(o.get("id"))).findFirst().orElseThrow();
         Map<String, Object> o2 = after.stream().filter(o -> "o2".equals(o.get("id"))).findFirst().orElseThrow();
-        // 质心 (55,60) → 目标 (500,300)：位移 (+445,+240)
-        assertThat(CanvasContextExtractor.num(o1.get("left"))).isEqualTo(455.0);
-        assertThat(CanvasContextExtractor.num(o1.get("top"))).isEqualTo(260.0);
-        assertThat(CanvasContextExtractor.num(o2.get("left"))).isEqualTo(545.0);
-        assertThat(CanvasContextExtractor.num(o2.get("top"))).isEqualTo(340.0);
+        // 组围盒左上角 = min(10,100), min(20,100) = (10,20) → 目标 (500,300)：位移 (+490,+280)
+        assertThat(CanvasContextExtractor.num(o1.get("left"))).isEqualTo(500.0);
+        assertThat(CanvasContextExtractor.num(o1.get("top"))).isEqualTo(300.0);
+        assertThat(CanvasContextExtractor.num(o2.get("left"))).isEqualTo(590.0);
+        assertThat(CanvasContextExtractor.num(o2.get("top"))).isEqualTo(380.0);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void applyOrganizeAlignsGroupBoundingBoxTopLeftWithSizeAndOrigin() {
+        Map<String, Object> o1 = obj("i-text", "A", 100, 100, "p1");
+        o1.put("width", 80);
+        o1.put("height", 20);
+        // origin 为中心的对象：left/top 是中心点
+        Map<String, Object> o2 = obj("rect", null, 220, 160, "p2");
+        o2.put("width", 120);
+        o2.put("height", 30);
+        o2.put("originX", "center");
+        o2.put("originY", "center");
+        Map<String, Object> content = new LinkedHashMap<>();
+        content.put("objects", new ArrayList<Object>(List.of(o1, o2)));
+        board.setContent(content);
+
+        Map<String, Object> plan = new LinkedHashMap<>();
+        plan.put("groups", List.of(Map.of(
+                "name", "组",
+                "objectIds", List.of("p1", "p2"),
+                "targetLeft", 500,
+                "targetTop", 300)));
+        service.applyOrganize(new AiApplyRequest("b1", plan, null), 1L);
+
+        ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(whiteboardMapper).updateContent(eq("b1"), captor.capture());
+        List<Map<String, Object>> after = CanvasContextExtractor.objects(captor.getValue());
+        // 组围盒左上角 = min(100, 220-60) = 100, min(100, 160-15) = 100 → 位移 (+400,+200)
+        Map<String, Object> a1 = after.stream().filter(o -> "p1".equals(o.get("id"))).findFirst().orElseThrow();
+        Map<String, Object> a2 = after.stream().filter(o -> "p2".equals(o.get("id"))).findFirst().orElseThrow();
+        assertThat(CanvasContextExtractor.num(a1.get("left"))).isEqualTo(500.0);
+        assertThat(CanvasContextExtractor.num(a1.get("top"))).isEqualTo(300.0);
+        assertThat(CanvasContextExtractor.num(a2.get("left"))).isEqualTo(620.0);
+        assertThat(CanvasContextExtractor.num(a2.get("top"))).isEqualTo(360.0);
     }
 
     @Test

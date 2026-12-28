@@ -149,6 +149,8 @@ Base URL：`http://<host>:8080`（开发环境前端通过 `/api` 代理访问�
 { "groups": [ { "name": "学习", "objectIds": ["o1", "o2"], "targetLeft": 80, "targetTop": 80 } ], "note": "按主题分组", "boardId": "uuid" }
 ```
 
+> `targetLeft/targetTop` 表示该分组**包围盒的左上角目标位置**（服务端按对象位置与尺寸估算包围盒后整体平移，组内相对布局不变）。
+
 整理应用响应：`{ "moved": 2, "groups": 1, "note": "按主题分组" }`；应用后服务端会通过 WebSocket 广播 `{"type":"state","action":"reload"}`，客户端重新拉取画布。
 
 ## 5. 兼容旧接口

@@ -27,6 +27,13 @@ export class CollabClient {
     this.pendingQueue = [] // 断线期间待发送的操作
     this.lastCursorTime = 0
     this.hasConnectedBefore = false
+    this.pendingReconnect = false
+  }
+
+  flushQueue() {
+    const queue = this.pendingQueue
+    this.pendingQueue = []
+    for (const msg of queue) this.sendRaw(msg)
   }
 
   connect() {
@@ -56,15 +63,12 @@ export class CollabClient {
         shareId: this.shareId || undefined,
         requestId: uuid(),
       })
-      // 清空上一轮残留的队列标记
-      this.setStatus('connected')
+      // 连接已建立但房间尚未加入：状态保持“连接中/重连中”，等收到 joined 才算真正在线
+      this.setStatus(this.hasConnectedBefore ? 'reconnecting' : 'connecting')
       const reconnect = this.hasConnectedBefore
       this.hasConnectedBefore = true
+      this.pendingReconnect = reconnect
       this.onEvent({ type: 'ws-connected', reconnect })
-      // 发送断线期间积压的操作
-      const queue = this.pendingQueue
-      this.pendingQueue = []
-      for (const msg of queue) this.sendRaw(msg)
     }
 
     ws.onmessage = (event) => {
@@ -75,6 +79,16 @@ export class CollabClient {
         return
       }
       if (!data || typeof data !== 'object') return
+      if (data.type === 'joined') {
+        // 服务端已确认加入房间：此时才置为已连接，并把“重连”标记透传给上层
+        this.setStatus('connected')
+        const reconnect = this.pendingReconnect
+        this.pendingReconnect = false
+        this.onEvent(reconnect ? { ...data, reconnect: true } : data)
+        // 房间加入后再补发断线期间积压的操作（否则服务端会以“未加入房间”拒绝）
+        this.flushQueue()
+        return
+      }
       this.onEvent(data)
     }
 

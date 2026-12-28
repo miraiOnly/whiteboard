@@ -69,6 +69,7 @@
           </div>
           <div class="canvas-hint">选择模式：Ctrl+滚轮缩放 | Alt+拖动平移 | Alt+快捷键切换工具（V/P/E/T/R/C/L/N）| Delete 删除选中</div>
           <div v-if="loading" class="overlay"><span class="spinner"></span> 加载白板…</div>
+          <div v-if="syncingOverlay" class="overlay"><span class="spinner"></span> 正在同步…</div>
           <div v-if="error" class="overlay">
             <div class="overlay-error">
               <div>{{ error }}</div>
@@ -115,6 +116,7 @@ const error = ref('')
 const showAI = ref(false)
 const saving = ref(false)
 const saveState = ref('saved')
+const syncingOverlay = ref(false)
 const presence = ref([])
 const connStatus = ref('connecting')
 const remoteCursors = ref([])
@@ -144,6 +146,7 @@ const appliedEventIds = new Set()
 let cursorTimers = new Map()
 let syncing = false
 let bufferedOps = []
+let bufferedLocalOps = []
 let resyncing = false
 let keydownHandler = null
 let lastConnStatus = 'connecting'
@@ -152,6 +155,8 @@ const canvasApi = useEditorCanvas({
   readonly: true,
   onLocalOp: (eventType, payload) => {
     if (collab && canEdit.value) collab.sendOp(eventType, payload)
+    // 重载期间的本地编辑：先缓冲，重载完成后重放，避免被全量状态覆盖丢失
+    if (syncing) bufferedLocalOps.push({ eventType, payload })
   },
   onChange: () => {
     if (!canEdit.value) return
@@ -237,6 +242,7 @@ const reloadFromServer = async () => {
   if (resyncing) return
   resyncing = true
   syncing = true
+  syncingOverlay.value = true
   try {
     const detail = await api(`/boards/${boardId}`)
     boardTitle.value = detail.title
@@ -247,12 +253,22 @@ const reloadFromServer = async () => {
     const buffered = bufferedOps
     bufferedOps = []
     for (const op of buffered) canvasApi.enqueueRemoteOp(op)
-    saveState.value = 'saved'
+    // 重载期间产生的本地编辑重放到刷新后的画布上，避免用户操作丢失
+    const local = bufferedLocalOps
+    bufferedLocalOps = []
+    for (const op of local) canvasApi.enqueueRemoteOp(op)
+    if (local.length > 0) {
+      saveState.value = 'dirty'
+      scheduleAutosave()
+    } else {
+      saveState.value = 'saved'
+    }
   } catch (e) {
     toastError(e.message || '同步白板失败')
   } finally {
     syncing = false
     resyncing = false
+    syncingOverlay.value = false
   }
 }
 
@@ -321,13 +337,13 @@ const connectWs = () => {
 const handleWsEvent = (ev) => {
   switch (ev.type) {
     case 'ws-connected':
-      if (ev.reconnect) {
-        // 重连后重新拉取全量内容（服务端会随后补发保存后的 pendingOps）
-        reloadFromServer()
-      }
       break
     case 'joined':
       presence.value = ev.members || []
+      if (ev.reconnect) {
+        // 房间已重新加入：拉取全量内容（服务端会随后补发保存后的 pendingOps）
+        reloadFromServer()
+      }
       break
     case 'ops':
       for (const op of ev.ops || []) applyRemoteEvent(op)
@@ -529,6 +545,7 @@ onMounted(() => {
   if (import.meta.env.DEV) {
     window.__wbCanvas = canvasApi.canvas
     window.__getWbCollab = () => collab
+    window.__getWbSyncing = () => syncingOverlay.value
   }
 })
 
@@ -798,7 +815,7 @@ onUnmounted(() => {
 .canvas-host {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  overflow: auto;
 }
 
 .canvas-host :deep(.canvas-container) {

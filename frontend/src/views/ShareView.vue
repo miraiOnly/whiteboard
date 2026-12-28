@@ -62,6 +62,7 @@
             <span class="cursor-name" :style="{ background: c.color }">{{ c.username }}</span>
           </div>
           <div v-if="loading" class="overlay"><span class="spinner"></span> 加载共享白板…</div>
+          <div v-if="syncingOverlay" class="overlay"><span class="spinner"></span> 正在同步…</div>
         </div>
       </div>
 
@@ -116,6 +117,7 @@ const connStatus = ref('connecting')
 const remoteCursors = ref([])
 const saving = ref(false)
 const saveState = ref('saved')
+const syncingOverlay = ref(false)
 
 const canvasHost = ref(null)
 
@@ -140,6 +142,7 @@ const appliedEventIds = new Set()
 let cursorTimers = new Map()
 let syncing = false
 let bufferedOps = []
+let bufferedLocalOps = []
 let resyncing = false
 let keydownHandler = null
 let lastConnStatus = 'connecting'
@@ -148,6 +151,8 @@ const canvasApi = useEditorCanvas({
   readonly: true,
   onLocalOp: (eventType, payload) => {
     if (collab && canEdit.value) collab.sendOp(eventType, payload)
+    // 重载期间的本地编辑：先缓冲，重载完成后重放，避免被全量状态覆盖丢失
+    if (syncing) bufferedLocalOps.push({ eventType, payload })
   },
   onChange: () => {
     if (!canEdit.value) return
@@ -229,6 +234,7 @@ const reloadFromServer = async () => {
   if (resyncing) return
   resyncing = true
   syncing = true
+  syncingOverlay.value = true
   try {
     const info = await api(`/share/${shareId}`, { auth: false })
     boardTitle.value = info.title
@@ -237,12 +243,22 @@ const reloadFromServer = async () => {
     const buffered = bufferedOps
     bufferedOps = []
     for (const op of buffered) canvasApi.enqueueRemoteOp(op)
-    saveState.value = 'saved'
+    // 重载期间产生的本地编辑重放到刷新后的画布上，避免用户操作丢失
+    const local = bufferedLocalOps
+    bufferedLocalOps = []
+    for (const op of local) canvasApi.enqueueRemoteOp(op)
+    if (local.length > 0) {
+      saveState.value = 'dirty'
+      scheduleAutosave()
+    } else {
+      saveState.value = 'saved'
+    }
   } catch (e) {
     toastError(e.message || '同步白板失败')
   } finally {
     syncing = false
     resyncing = false
+    syncingOverlay.value = false
   }
 }
 
@@ -310,10 +326,10 @@ const connectWs = () => {
 const handleWsEvent = (ev) => {
   switch (ev.type) {
     case 'ws-connected':
-      if (ev.reconnect) reloadFromServer()
       break
     case 'joined':
       presence.value = ev.members || []
+      if (ev.reconnect) reloadFromServer()
       break
     case 'ops':
       for (const op of ev.ops || []) applyRemoteEvent(op)
@@ -462,8 +478,11 @@ onMounted(() => {
   loadShare()
   keydownHandler = handleKeydown
   window.addEventListener('keydown', keydownHandler)
-  // 仅开发模式暴露画布句柄，便于自动化测试（生产构建不包含）
-  if (import.meta.env.DEV) window.__wbCanvas = canvasApi.canvas
+  // 仅开发模式暴露调试句柄，便于自动化测试（生产构建不包含）
+  if (import.meta.env.DEV) {
+    window.__wbCanvas = canvasApi.canvas
+    window.__getWbSyncing = () => syncingOverlay.value
+  }
 })
 
 onUnmounted(() => {
@@ -675,7 +694,7 @@ onUnmounted(() => {
 .canvas-host {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  overflow: auto;
 }
 
 .canvas-host :deep(.canvas-container) {

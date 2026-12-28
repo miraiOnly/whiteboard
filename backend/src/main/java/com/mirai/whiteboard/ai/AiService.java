@@ -259,16 +259,20 @@ public class AiService {
             if (groupObjects.isEmpty()) {
                 continue;
             }
-            double centerLeft = 0;
-            double centerTop = 0;
+            // 目标语义：该组围盒的左上角对齐到 targetLeft/targetTop（与提示词“目标区域左上角坐标”一致），
+            // 组内对象保持相对布局整体平移。
+            double minLeft = Double.POSITIVE_INFINITY;
+            double minTop = Double.POSITIVE_INFINITY;
             for (Map<String, Object> obj : groupObjects) {
-                centerLeft += CanvasContextExtractor.num(obj.get("left"));
-                centerTop += CanvasContextExtractor.num(obj.get("top"));
+                double[] box = objectTopLeft(obj);
+                minLeft = Math.min(minLeft, box[0]);
+                minTop = Math.min(minTop, box[1]);
             }
-            centerLeft /= groupObjects.size();
-            centerTop /= groupObjects.size();
-            double deltaLeft = CanvasContextExtractor.num(group.get("targetLeft")) - centerLeft;
-            double deltaTop = CanvasContextExtractor.num(group.get("targetTop")) - centerTop;
+            if (!Double.isFinite(minLeft) || !Double.isFinite(minTop)) {
+                continue;
+            }
+            double deltaLeft = CanvasContextExtractor.num(group.get("targetLeft")) - minLeft;
+            double deltaTop = CanvasContextExtractor.num(group.get("targetTop")) - minTop;
             for (Map<String, Object> obj : groupObjects) {
                 obj.put("left", round1(CanvasContextExtractor.num(obj.get("left")) + deltaLeft));
                 obj.put("top", round1(CanvasContextExtractor.num(obj.get("top")) + deltaTop));
@@ -572,5 +576,29 @@ public class AiService {
 
     private static double round1(double v) {
         return Math.round(v * 10) / 10.0;
+    }
+
+    /**
+     * 估算对象包围盒左上角（忽略旋转，按 origin、scale 处理；缺省值按 Fabric 默认）。
+     */
+    private static double[] objectTopLeft(Map<String, Object> obj) {
+        double left = CanvasContextExtractor.num(obj.get("left"));
+        double top = CanvasContextExtractor.num(obj.get("top"));
+        double width = CanvasContextExtractor.num(obj.get("width")) * scaleOf(obj.get("scaleX"));
+        double height = CanvasContextExtractor.num(obj.get("height")) * scaleOf(obj.get("scaleY"));
+        String originX = CanvasContextExtractor.str(obj.get("originX"));
+        String originY = CanvasContextExtractor.str(obj.get("originY"));
+        double cornerLeft = "center".equals(originX) ? left - width / 2
+                : "right".equals(originX) ? left - width : left;
+        double cornerTop = "center".equals(originY) ? top - height / 2
+                : "bottom".equals(originY) ? top - height : top;
+        return new double[]{cornerLeft, cornerTop};
+    }
+
+    private static double scaleOf(Object value) {
+        if (value instanceof Number n && n.doubleValue() > 0) {
+            return n.doubleValue();
+        }
+        return 1.0;
     }
 }

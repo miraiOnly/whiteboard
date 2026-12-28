@@ -74,13 +74,33 @@ async function objectCount(page) {
     return c ? c.getObjects().length : -1
   })
 }
-async function waitObjectCount(page, expected, timeout = 8000) {
+async function waitObjectCount(page, expected, timeout = 12000) {
   const start = Date.now()
   while (Date.now() - start < timeout) {
     if ((await objectCount(page)) === expected) return true
     await page.waitForTimeout(250)
   }
   return false
+}
+async function waitBackendReady(timeoutMs = 30000) {
+  const start = Date.now()
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(`${API}/api/test/database`)
+      if (res.ok) return true
+    } catch {
+      /* retry */
+    }
+    await sleep(500)
+  }
+  return false
+}
+async function waitWsConnected(page, timeout = 20000) {
+  await page.waitForFunction(
+    () => /实时协作中|实时同步中/.test(document.querySelector('.conn')?.textContent || ''),
+    null,
+    { timeout },
+  )
 }
 async function drawRect(page) {
   await page.getByRole('button', { name: '矩形', exact: true }).click()
@@ -114,6 +134,10 @@ async function register(page, username) {
 
 async function main() {
   console.log(`=== 浏览器 E2E 测试 @ ${BASE} ===`)
+  if (!(await waitBackendReady())) {
+    console.error(`后端未就绪：${API}/api/test/database 无法访问，请先启动后端`)
+    process.exit(1)
+  }
   const browser = await chromium.launch({ channel: 'msedge', headless: true })
 
   try {
@@ -198,6 +222,7 @@ async function main() {
     const page2 = await context2.newPage()
     await page2.goto(`${BASE}/share/${shareViewerId}`, { waitUntil: 'networkidle' })
     await waitCanvas(page2)
+    await waitWsConnected(page2)
     check('匿名访问分享页可加载内容', (await objectCount(page2)) === 2, `count=${await objectCount(page2)}`)
     check('匿名访问显示只读提示', await page2.locator('.readonly-banner').isVisible())
     await shot(page2, '06-share-view.png')
@@ -208,7 +233,7 @@ async function main() {
     await card.getByRole('button', { name: '打开' }).click()
     await page1.waitForURL(/\/board\//, { timeout: 10000 })
     await waitCanvas(page1)
-    await page1.waitForTimeout(1200) // 等待 WS 加入房间
+    await waitWsConnected(page1)
     await drawRect(page1)
     const liveSeenByViewer = await waitObjectCount(page2, 3, 8000)
     check('匿名分享页实时看到 owner 新绘制的对象', liveSeenByViewer, `viewer count=${await objectCount(page2)}`)
@@ -228,7 +253,8 @@ async function main() {
     })
     await page1.waitForFunction(() => document.querySelector('.conn')?.textContent?.includes('重连中'), null, { timeout: 5000 }).catch(() => {})
     await page1.waitForFunction(() => document.querySelector('.conn')?.textContent?.includes('实时协作中'), null, { timeout: 15000 })
-    // 等待重连后的全量同步完成（画布恢复为 3 个对象）
+    // 等待重连后的全量同步完成（同步遮罩消失）且画布恢复为 3 个对象
+    await page1.waitForFunction(() => !(window.__getWbSyncing && window.__getWbSyncing()), null, { timeout: 10000 })
     await page1.waitForFunction(
       () => window.__wbCanvas?.value?.getObjects?.().length === 3,
       null,
@@ -265,11 +291,11 @@ async function main() {
     await ownerCard.getByRole('button', { name: '打开' }).click()
     await page1.waitForURL(/\/board\//, { timeout: 10000 })
     await waitCanvas(page1)
-    await page1.waitForTimeout(1200)
+    await waitWsConnected(page1)
 
     await page3.reload({ waitUntil: 'networkidle' })
     await waitCanvas(page3)
-    await page3.waitForTimeout(1200)
+    await waitWsConnected(page3)
     check('editor 成员可以打开白板', !(await page3.locator('.overlay-error').isVisible()))
     await drawRect(page3)
     check('editor 绘制成功', (await objectCount(page3)) === 5, `count=${await objectCount(page3)}`)
@@ -284,18 +310,31 @@ async function main() {
     // 权限：匿名分享页无工具栏
     check('匿名只读用户无编辑工具栏', (await page2.locator('.toolbar').count()) === 0)
 
-    // ---------- 七、AI 面板（未配置 Key 时的失败处理） ----------
+    // ---------- 七、AI 面板（根据后端是否配置 AI 分别验证） ----------
     console.log('\n[AI 面板]')
     await page1.getByRole('button', { name: /AI 助手/ }).click()
     await page1.locator('.ai-panel').waitFor({ state: 'visible' })
     check('AI 面板打开', await page1.locator('.ai-panel').isVisible())
-    const aiWarn = await page1.locator('.ai-warning').count()
-    check('未配置 AI Key 时显示配置提示', aiWarn === 1)
-    await page1.getByRole('button', { name: '总结当前白板' }).click()
-    await page1.waitForTimeout(1500)
-    const toastsText = await page1.locator('.toast').allTextContents()
-    check('未配置 AI 时调用返回明确错误提示', toastsText.some((t) => t.includes('AI') && (t.includes('未配置') || t.includes('AI_API_KEY'))),
-      toastsText.join(' | '))
+    const aiStatusResp = await page1.evaluate(async () => {
+      const res = await fetch('/api/ai/status', {
+        headers: { Authorization: 'Bearer ' + (localStorage.getItem('wb_token') || '') },
+      })
+      return res.json()
+    })
+    if (aiStatusResp?.data?.configured) {
+      // 已配置（真实模型或 Mock 提供方）：不显示配置警告，面板显示模型名
+      check('AI 已配置时不显示配置提示', (await page1.locator('.ai-warning').count()) === 0)
+      check('AI 面板显示模型名称', ((await page1.locator('.ai-model').textContent()) || '').length > 0)
+    } else {
+      // 未配置：显示配置指引，调用返回明确错误（不伪造成功）
+      const aiWarn = await page1.locator('.ai-warning').count()
+      check('未配置 AI Key 时显示配置提示', aiWarn === 1)
+      await page1.getByRole('button', { name: '总结当前白板' }).click()
+      await page1.waitForTimeout(1500)
+      const toastsText = await page1.locator('.toast').allTextContents()
+      check('未配置 AI 时调用返回明确错误提示', toastsText.some((t) => t.includes('AI') && (t.includes('未配置') || t.includes('AI_API_KEY'))),
+        toastsText.join(' | '))
+    }
     await shot(page1, '07-ai-panel.png')
 
     // ---------- 八、分享撤销后失效 ----------

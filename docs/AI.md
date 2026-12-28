@@ -86,7 +86,7 @@ AI 模块是后端独立的 `com.mirai.whiteboard.ai` 包，前端通过 `AIPane
 **应用** `POST /api/ai/organize/apply`（需要 editor 权限）
 
 - 服务端再次用当前数据库中的画布校验方案（防止客户端篡改 id/坐标）
-- 按组计算组内对象的质心，整体平移到目标位置（保留组内相对布局）
+- 目标语义：`targetLeft/targetTop` 是**该组包围盒的新左上角坐标**（与提示词要求一致）。服务端按对象 `left/top/width/height/scale/origin`（忽略旋转）估算组包围盒，计算位移后整体平移组内对象，保留组内相对布局，避免把对象移到画布外（负坐标）
 - 保存到 MySQL，并通过 WebSocket 广播 `state reload`，所有客户端重新拉取画布
 - 返回 `{moved, groups, note}`
 
@@ -108,7 +108,9 @@ AI 模块是后端独立的 `com.mirai.whiteboard.ai` 包，前端通过 `AIPane
 - 解析时仍会兜底去除 ```json 代码块围栏，并捕获非法 JSON
 - 温度 0.3，降低不稳定输出
 
-## 6. 真实调用验证
+## 6. 验证方式
+
+### 6.1 真实模型调用（需 API Key）
 
 开发机交付时没有可用 API Key，因此真实联网调用未在本机执行。配置后运行：
 
@@ -120,10 +122,27 @@ node scripts/ai-smoke-test.mjs
 `/ai/status` → `/ai/summarize` → `/ai/chat` → `/ai/mindmap` → `/ai/generate` → `/ai/organize` → `/ai/organize/apply`，
 打印结果并校验（未配置 Key 时会明确提示所需环境变量并以退出码 2 结束）。
 
-已通过自动化测试覆盖（不依赖真实 Key）：
-- `AiClientTest`：用 JDK `HttpServer` 模拟 `/chat/completions`，验证请求头 `Authorization: Bearer`、`response_format`、响应解析、429/500 错误映射、未配置 503；
-- `AiServiceTest`：用 Mock 模型输出验证总结解析、问答上下文与历史裁剪、导图 id/环/父节点修复、生成内容过滤与裁剪、整理方案 id 校验与去重、应用移动坐标计算；
-- `CanvasContextExtractorTest`：上下文提炼、路径细节过滤、截断。
+### 6.2 Mock 提供方全链路集成（已验证 ✅）
+
+仓库自带确定性 OpenAI 兼容 Mock 服务 `scripts/mock-llm-server.mjs`，用于在无 Key 时验证完整链路（**不代表真实模型效果**）：
+
+```bash
+node scripts/mock-llm-server.mjs
+# 后端：AI_API_KEY=mock-test-key AI_BASE_URL=http://127.0.0.1:8099
+node scripts/ai-smoke-test.mjs            # 8 项通过
+cd frontend && npm run test:e2e:ai        # AI 面板 E2E 16 项通过
+```
+
+验证内容：
+- 后端：配置读取、`Authorization: Bearer` 透传（Mock 校验 Key）、OpenAI 响应解析、结构化输出校验；
+- 前端：总结展示、问答回复、思维导图渲染（6 节点 + 5 连线）、流程图生成（4 个对象）、整理预览（2 组，不改画布）→ 确认应用（18 个对象全部移动、无丢失、页面重新同步）；
+- Mock 默认按系统提示词识别请求类型，整理方案从请求中的对象清单提取真实 id 返回。
+
+### 6.3 自动化单元/集成测试（不依赖真实 Key）
+
+- `AiClientTest`：用 JDK `HttpServer` 模拟 `/chat/completions`，验证请求头、`response_format`、响应解析、429/500 错误映射 502、未配置 503；
+- `AiServiceTest`：用 Mock 模型输出验证总结解析、问答上下文与历史裁剪、导图 id/环/父节点修复、生成内容过滤与裁剪、整理方案 id 校验与去重、应用移动坐标计算、无效方案 400；
+- `CanvasContextExtractorTest`：上下文提炼、路径细节过滤、截断预算。
 
 ## 7. 代价与限制
 
