@@ -214,6 +214,31 @@ async function main() {
     check('匿名分享页实时看到 owner 新绘制的对象', liveSeenByViewer, `viewer count=${await objectCount(page2)}`)
     check('owner 端对象数为 3', (await objectCount(page1)) === 3)
 
+    // ---------- 五-1、断线自动重连 ----------
+    console.log('\n[断线重连]')
+    // 先等待自动保存完成，避免重连后的全量拉取丢失未保存操作
+    await page1.waitForFunction(
+      () => document.querySelector('.save-state')?.textContent?.includes('已保存'),
+      null,
+      { timeout: 10000 },
+    )
+    await page1.evaluate(() => {
+      const collab = window.__getWbCollab && window.__getWbCollab()
+      if (collab && collab.ws) collab.ws.close()
+    })
+    await page1.waitForFunction(() => document.querySelector('.conn')?.textContent?.includes('重连中'), null, { timeout: 5000 }).catch(() => {})
+    await page1.waitForFunction(() => document.querySelector('.conn')?.textContent?.includes('实时协作中'), null, { timeout: 15000 })
+    // 等待重连后的全量同步完成（画布恢复为 3 个对象）
+    await page1.waitForFunction(
+      () => window.__wbCanvas?.value?.getObjects?.().length === 3,
+      null,
+      { timeout: 10000 },
+    )
+    check('WebSocket 断线后自动重连并恢复画布', true)
+    await drawRect(page1)
+    const afterReconnectSync = await waitObjectCount(page2, 4, 8000)
+    check('重连后新的编辑继续实时同步', afterReconnectSync, `viewer count=${await objectCount(page2)}`)
+
     // ---------- 六、第二个登录用户 + 成员授权 + 双端实时协作 ----------
     console.log('\n[成员授权与多人编辑]')
     const context3 = await browser.newContext({ viewport: { width: 1440, height: 900 } })
@@ -247,10 +272,10 @@ async function main() {
     await page3.waitForTimeout(1200)
     check('editor 成员可以打开白板', !(await page3.locator('.overlay-error').isVisible()))
     await drawRect(page3)
-    check('editor 绘制成功', (await objectCount(page3)) === 4, `count=${await objectCount(page3)}`)
-    const ownerSeesEditor = await waitObjectCount(page1, 4, 8000)
+    check('editor 绘制成功', (await objectCount(page3)) === 5, `count=${await objectCount(page3)}`)
+    const ownerSeesEditor = await waitObjectCount(page1, 5, 8000)
     check('owner 实时看到 editor 的操作', ownerSeesEditor, `count=${await objectCount(page1)}`)
-    const viewerSeesEditor = await waitObjectCount(page2, 4, 8000)
+    const viewerSeesEditor = await waitObjectCount(page2, 5, 8000)
     check('匿名分享页实时看到 editor 的操作', viewerSeesEditor)
     check('协作在线状态为实时协作中', (await page1.locator('.conn').textContent()).includes('实时协作中'))
     const avatarCount = await page1.locator('.members .avatar').count()

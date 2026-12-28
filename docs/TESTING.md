@@ -6,10 +6,10 @@
 
 | 测试集 | 数量 | 结果 | 命令 |
 |---|---|---|---|
-| 后端 JUnit（MockMvc 集成 + 单元） | 41 | ✅ 全部通过 | `cd backend && mvnw test`（需 `DB_PASSWORD` 环境变量） |
+| 后端 JUnit（MockMvc 集成 + 单元 + 真实 WebSocket 传输层） | 45 | ✅ 全部通过 | `cd backend && mvnw test`（需 `DB_PASSWORD` 环境变量） |
 | REST API 冒烟 | 52 | ✅ 全部通过 | `node scripts/api-smoke-test.mjs` |
 | WebSocket 协作协议 | 23 | ✅ 全部通过 | `node scripts/ws-collab-test.mjs` |
-| 浏览器 E2E（真实 Edge） | 28 | ✅ 全部通过 | `cd frontend && npm run test:e2e` |
+| 浏览器 E2E（真实 Edge，含断线重连） | 30 | ✅ 全部通过 | `cd frontend && npm run test:e2e` |
 | 前端生产构建 | — | ✅ 成功（vite build） | `cd frontend && npm run build` |
 | AI 真实联网调用 | 6 步脚本 | ⏳ 待配置 API Key 后执行 | `node scripts/ai-smoke-test.mjs` |
 | Docker Compose 构建/运行 | — | ⏳ 本机无 Docker，未执行 | `docker compose up -d --build` |
@@ -29,6 +29,7 @@
 | `AiServiceTest` | 10 | 总结解析/非 JSON 报错、问答上下文与历史裁剪、导图父节点/自环/重复 id 修复、生成内容类型过滤与坐标裁剪、整理方案 id 过滤与去重、应用移动坐标、空方案 400、空白板总结 |
 | `AiClientTest` | 3 | 模拟 `/chat/completions`：Bearer 头与请求体（model/response_format）、429/500 错误映射 502、未配置 503 |
 | `CanvasContextExtractorTest` | 5 | 文本/形状/路径提炼、路径坐标过滤、空输入、兜底 id、截断预算 |
+| `WebSocketIntegrationTest` | 4 | **真实随机端口 + 真实握手**：JWT/匿名/分享链接鉴权、加入房间与成员列表、广播与 ack、eventId 去重、viewer 403、匿名只读、房间隔离、pendingOps 补发与保存后清空、光标、离开通知、ping/pong、非法消息 |
 | `WhiteboardBackendApplicationTests` | 1 | Spring 上下文加载 |
 
 执行输出（节选）：
@@ -41,8 +42,9 @@ Tests run: 2,  Failures: 0 -- AuthApiTest
 Tests run: 5,  Failures: 0 -- BoardApiTest
 Tests run: 8,  Failures: 0 -- CollaborationServiceTest
 Tests run: 7,  Failures: 0 -- PermissionServiceTest
+Tests run: 4,  Failures: 0 -- WebSocketIntegrationTest
 Tests run: 1,  Failures: 0 -- WhiteboardBackendApplicationTests
-Tests run: 41, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 45, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
@@ -73,7 +75,7 @@ BUILD SUCCESS
 
 结果：`23 通过，0 失败`。
 
-## 5. 浏览器 E2E（28 项，真实 Edge）
+## 5. 浏览器 E2E（30 项，真实 Edge）
 
 `frontend/e2e/browser-test.mjs`，3 个独立浏览器上下文（owner / editor / 匿名分享访问）：
 
@@ -82,12 +84,13 @@ BUILD SUCCESS
 - 首页显示新白板；生成 viewer 分享链接
 - 匿名访问分享链接：加载内容、显示只读提示、无编辑工具栏
 - 实时协作：owner 继续绘制 → 匿名分享页实时看到（2→3）；owner 对象数正确
-- 成员授权：非成员打开白板被拒；owner 添加 editor 成员；editor 打开并绘制（3→4）；owner 与匿名分享页都实时看到；在线状态“实时协作中”；在线成员头像 3 个
+- **断线重连**：自动保存后强制关闭 owner 的 WebSocket → 状态变为“重连中” → 自动恢复“实时协作中” → 画布从服务端全量同步回 3 个对象 → 重连后继续绘制，匿名分享页实时看到（3→4）
+- 成员授权：非成员打开白板被拒；owner 添加 editor 成员；editor 打开并绘制（4→5）；owner 与匿名分享页都实时看到；在线状态“实时协作中”；在线成员头像 3 个
 - AI 面板：打开面板、未配置 Key 显示配置提示、点击总结返回明确错误提示
 - 分享撤销：撤销后访问链接显示错误页
 - 删除白板后首页不再显示
 
-结果：`28 通过，0 失败`（截图见 `docs/screenshots/`）。
+结果：`30 通过，0 失败`（截图见 `docs/screenshots/`）。
 
 ## 6. 功能验收对照
 
@@ -100,7 +103,7 @@ BUILD SUCCESS
 | 登录注册、刷新保持、未登录拦截 | ✅ | API + E2E |
 | 不同用户不能越权访问 | ✅ | API 测试（404/403）+ E2E |
 | viewer 不能修改；editor 不能删除/改名 | ✅ | API + WS + E2E |
-| 两个用户实时看到操作；成员在线显示；断线重连 | ✅（重连逻辑由服务端补发测试 + 客户端重连实现；浏览器 E2E 未模拟断网） | WS 测试 + 代码 |
+| 两个用户实时看到操作；成员在线显示；断线重连 | ✅ | WS 测试（pendingOps 补发）+ 浏览器 E2E（强制断线→自动重连→全量恢复→继续同步）+ WebSocketIntegrationTest |
 | 不同白板消息不串 | ✅ | WS 测试 |
 | AI 总结 / 问答 / 导图 / 内容生成 / 整理预览应用（真实模型） | ⏳ 需 API Key | Mock 测试已覆盖链路；`scripts/ai-smoke-test.mjs` 待执行 |
 | AI 调用失败系统不崩溃、未配置有明确提示 | ✅ | E2E（未配置提示）+ AiClientTest（429/500/未配置） |
@@ -111,7 +114,7 @@ BUILD SUCCESS
 | 密码安全 | ✅ | BCrypt；不返回哈希；日志不打印密码/Token |
 | WebSocket 未授权访问 | ✅ | 握手 Token 解析；join 权限校验；viewer/匿名禁写；房间隔离 |
 | 用户上传文件安全 | N/A | 项目不支持文件上传 |
-| Maven 测试通过 | ✅ | 41 项 BUILD SUCCESS |
+| Maven 测试通过 | ✅ | 45 项 BUILD SUCCESS |
 | 前端生产构建通过 | ✅ | vite build 成功 |
 
 ## 7. 已知未验证项（如实记录）
@@ -119,8 +122,7 @@ BUILD SUCCESS
 1. **AI 真实联网调用**：开发机无 `AI_API_KEY`，未实际请求模型服务；配置后执行 `scripts/ai-smoke-test.mjs` 即可验证。
 2. **Docker 构建/Compose 运行**：开发机未安装 Docker，未实际执行；已在安装 Docker 的环境需验证 `docker compose up -d --build`。
 3. **公网部署与 HTTPS**：无服务器/域名，未执行。
-4. **浏览器 E2E 未模拟断网重连**：重连补发逻辑已由 WS 集成测试覆盖（pendingOps 重放），前端重连代码（指数退避 + 重连后全量拉取 + 缓冲事件）经代码审查但未在浏览器中注入断网验证。
-5. **多人同时修改同一对象**：采用对象级最后写入生效，未做并发时序专项压测。
+4. **多人同时修改同一对象**：采用对象级最后写入生效，未做并发时序专项压测。
 
 ## 8. 如何重跑全部测试
 

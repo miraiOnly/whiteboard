@@ -525,8 +525,11 @@ onMounted(() => {
   loadBoard()
   keydownHandler = handleKeydown
   window.addEventListener('keydown', keydownHandler)
-  // 仅开发模式暴露画布句柄，便于自动化测试（生产构建不包含）
-  if (import.meta.env.DEV) window.__wbCanvas = canvasApi.canvas
+  // 仅开发模式暴露调试句柄，便于自动化测试（生产构建不包含）
+  if (import.meta.env.DEV) {
+    window.__wbCanvas = canvasApi.canvas
+    window.__getWbCollab = () => collab
+  }
 })
 
 onUnmounted(() => {
