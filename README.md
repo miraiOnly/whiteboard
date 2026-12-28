@@ -241,10 +241,11 @@ cd frontend && npm run test:e2e:ai        # AI 面板浏览器 E2E（16 项）
 
 | 测试 | 数量 | 命令 | 结果 |
 |---|---|---|---|
-| 后端 JUnit（认证/白板/权限/协作/AI 校验 + 真实 WebSocket 传输层） | 46 | `cd backend && mvnw test`（需设置 `DB_PASSWORD`） | ✅ 全部通过 |
+| 后端 JUnit（认证/白板/权限/协作/AI 校验 + 真实 WebSocket 传输层） | 52 | `cd backend && mvnw test`（需设置 `DB_PASSWORD`） | ✅ 全部通过 |
 | API 冒烟（注册登录/CRUD/越权/分享/旧接口兼容） | 52 | `node scripts/api-smoke-test.mjs` | ✅ 全部通过 |
 | WebSocket 协作（房间/广播/去重/权限/隔离/重放） | 23 | `node scripts/ws-collab-test.mjs` | ✅ 全部通过 |
-| 浏览器 E2E（注册→绘图→保存→分享→双端协作→断线重连→AI 面板） | 30 | `cd frontend && npm run test:e2e`（需后端 + dev server） | ✅ 全部通过 |
+| 浏览器 E2E（注册→绘图→保存→分享→双端协作→断线重连→远端光标→AI 面板） | 31 | `cd frontend && npm run test:e2e`（需后端 + dev server） | ✅ 全部通过 |
+| 分享权限 E2E（editor 分享链接编辑 / viewer 成员只读 / 非成员拒绝） | 13 | `cd frontend && npm run test:e2e:share`（需后端 + dev server） | ✅ 全部通过 |
 | AI 全链路集成（**Mock 提供方**，非真实模型） | 8 | `node scripts/ai-smoke-test.mjs` | ✅ 全部通过 |
 | AI 面板 E2E（**Mock 提供方**） | 16 | `cd frontend && npm run test:e2e:ai` | ✅ 全部通过 |
 | 前端生产构建 | — | `cd frontend && npm run build` | ✅ 通过 |

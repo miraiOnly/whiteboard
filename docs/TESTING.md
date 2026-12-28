@@ -6,10 +6,11 @@
 
 | 测试集 | 数量 | 结果 | 命令 |
 |---|---|---|---|
-| 后端 JUnit（MockMvc 集成 + 单元 + 真实 WebSocket 传输层） | 46 | ✅ 全部通过 | `cd backend && mvnw test`（需 `DB_PASSWORD` 环境变量） |
+| 后端 JUnit（MockMvc 集成 + 单元 + 真实 WebSocket 传输层） | 52 | ✅ 全部通过 | `cd backend && mvnw test`（需 `DB_PASSWORD` 环境变量） |
 | REST API 冒烟 | 52 | ✅ 全部通过 | `node scripts/api-smoke-test.mjs` |
 | WebSocket 协作协议 | 23 | ✅ 全部通过 | `node scripts/ws-collab-test.mjs` |
-| 浏览器 E2E（真实 Edge，含断线重连） | 30 | ✅ 全部通过 | `cd frontend && npm run test:e2e` |
+| 浏览器 E2E（真实 Edge，含断线重连/远端光标） | 31 | ✅ 全部通过 | `cd frontend && npm run test:e2e` |
+| 分享权限 E2E（editor 链接 / viewer 成员 / 非成员） | 13 | ✅ 全部通过 | `cd frontend && npm run test:e2e:share` |
 | 前端生产构建 | — | ✅ 成功（vite build） | `cd frontend && npm run build` |
 | AI 全链路集成（**Mock 提供方**，非真实模型） | 8 | ✅ 全部通过 | `node scripts/ai-smoke-test.mjs`（后端指向 Mock 服务） |
 | AI 面板 E2E（**Mock 提供方**） | 16 | ✅ 全部通过 | `cd frontend && npm run test:e2e:ai` |
@@ -32,6 +33,7 @@
 | `AiClientTest` | 3 | 模拟 `/chat/completions`：Bearer 头与请求体（model/response_format）、429/500 错误映射 502、未配置 503 |
 | `CanvasContextExtractorTest` | 5 | 文本/形状/路径提炼、路径坐标过滤、空输入、兜底 id、截断预算 |
 | `WebSocketIntegrationTest` | 4 | **真实随机端口 + 真实握手**：JWT/匿名/分享链接鉴权、加入房间与成员列表、广播与 ack、eventId 去重、viewer 403、匿名只读、房间隔离、pendingOps 补发与保存后清空、光标、离开通知、ping/pong、非法消息 |
+| `AuthServiceTest` | 6 | 注册成功（BCrypt 哈希、Token）、重复用户名预检 409、并发重复注册（DuplicateKey）409、登录失败统一文案 401、登录成功、me 用户不存在 401 |
 | `WhiteboardBackendApplicationTests` | 1 | Spring 上下文加载 |
 
 执行输出（节选）：
@@ -45,8 +47,9 @@ Tests run: 5,  Failures: 0 -- BoardApiTest
 Tests run: 8,  Failures: 0 -- CollaborationServiceTest
 Tests run: 7,  Failures: 0 -- PermissionServiceTest
 Tests run: 4,  Failures: 0 -- WebSocketIntegrationTest
+Tests run: 6,  Failures: 0 -- AuthServiceTest
 Tests run: 1,  Failures: 0 -- WhiteboardBackendApplicationTests
-Tests run: 46, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 52, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
@@ -77,7 +80,7 @@ BUILD SUCCESS
 
 结果：`23 通过，0 失败`。
 
-## 5. 浏览器 E2E（30 项，真实 Edge）
+## 5. 浏览器 E2E（31 项，真实 Edge）
 
 `frontend/e2e/browser-test.mjs`，3 个独立浏览器上下文（owner / editor / 匿名分享访问）：
 
@@ -86,17 +89,33 @@ BUILD SUCCESS
 - 首页显示新白板；生成 viewer 分享链接
 - 匿名访问分享链接：加载内容、显示只读提示、无编辑工具栏
 - 实时协作：owner 继续绘制 → 匿名分享页实时看到（2→3）；owner 对象数正确
+- 远端光标：owner 在画布移动鼠标 → 匿名分享页显示对方光标
 - **断线重连**：自动保存后强制关闭 owner 的 WebSocket → 状态变为“重连中” → 自动恢复“实时协作中” → 画布从服务端全量同步回 3 个对象 → 重连后继续绘制，匿名分享页实时看到（3→4）
 - 成员授权：非成员打开白板被拒；owner 添加 editor 成员；editor 打开并绘制（4→5）；owner 与匿名分享页都实时看到；在线状态“实时协作中”；在线成员头像 3 个
 - AI 面板：打开面板、未配置 Key 显示配置提示、点击总结返回明确错误提示
 - 分享撤销：撤销后访问链接显示错误页
 - 删除白板后首页不再显示
 
-结果：`30 通过，0 失败`（截图见 `docs/screenshots/`）。稳定性：修复重连竞态后连续 3 次 + 后端冷启动后 1 次运行均 30/30。
+结果：`31 通过，0 失败`（截图见 `docs/screenshots/`）。稳定性：修复重连竞态后连续 3 次 + 后端冷启动后 1 次运行均 30/30（当时为 30 项；后续新增远端光标断言后为 31 项，亦已通过）。
 
 > 重连竞态修复说明：原实现 WebSocket 一打开就显示“实时协作中”，而重新加入房间与全量拉取尚未完成，此窗口内的绘制会被全量状态覆盖。现改为收到服务端 `joined` 才置为已连接、在 `joined` 后触发全量拉取，并在重载期间显示“正在同步…”遮罩阻止交互、同时缓冲重载期间的本地编辑（重载后重放），彻底消除该窗口丢失编辑的问题。
 
-## 5-1. AI 全链路验证（Mock 提供方，非真实模型）
+## 5-1. 分享权限 E2E（13 项，真实 Edge）
+
+`frontend/e2e/share-permissions-test.mjs`（`npm run test:e2e:share`）：
+
+- owner 通过 API 建白板（1 个对象）、生成 editor 分享链接、添加 viewer 成员
+- **已登录非成员 + editor 分享链接**：打开 `/share/{id}` → 加载内容、显示编辑工具栏、不显示只读提示 → 浏览器内拖拽绘制成功（1→2）→ 自动保存到数据库（对象带稳定 id）
+- **viewer 成员**：打开 `/board/{id}` → 可见内容、显示只读提示、无编辑工具栏、标题输入框禁用
+- **非成员直接访问 `/board/{id}`**：显示无权限错误页
+
+结果：`13 通过，0 失败`。
+
+本轮由该 E2E 发现并修复的两个真实缺陷：
+1. ShareView 模板使用了 `setTool/undo/redo/deleteActiveElement`，但脚本未从画布 composable 解构 → 通过分享链接进入编辑模式时工具栏按钮无效（此前该路径从未在浏览器中验证）。已补齐解构。
+2. 画布 composable 在切换工具时 `canvas.off('mouse:move')` 会连带移除远端光标监听 → 实际使用中光标不会广播。已改为切换工具后重新绑定光标监听，主 E2E 增加光标断言。
+
+## 5-2. AI 全链路验证（Mock 提供方，非真实模型）
 
 开发机没有真实模型 API Key，因此使用仓库自带的 **确定性 OpenAI 兼容 Mock 服务** `scripts/mock-llm-server.mjs` 验证完整链路（配置读取 → HTTP 调用 → OpenAI 响应解析 → JSON 结构校验 → 前端渲染/预览/应用）。**该验证不代表真实模型输出质量**，真实模型请在配置 `AI_API_KEY` 后执行 `scripts/ai-smoke-test.mjs`。
 
@@ -146,6 +165,7 @@ AI_API_KEY=mock-test-key AI_BASE_URL=http://127.0.0.1:8099 <启动后端>
 | 登录注册、刷新保持、未登录拦截 | ✅ | API + E2E |
 | 不同用户不能越权访问 | ✅ | API 测试（404/403）+ E2E |
 | viewer 不能修改；editor 不能删除/改名 | ✅ | API + WS + E2E |
+| 已登录非成员通过 editor 分享链接可编辑；viewer 成员只读 | ✅ | 分享权限 E2E（13 项）+ API/WS 测试 |
 | 两个用户实时看到操作；成员在线显示；断线重连 | ✅ | WS 测试（pendingOps 补发）+ 浏览器 E2E（强制断线→自动重连→全量恢复→继续同步）+ WebSocketIntegrationTest |
 | 不同白板消息不串 | ✅ | WS 测试 |
 | AI 总结 / 问答 / 导图 / 内容生成 / 整理预览应用（真实模型） | ⏳ 真实模型待 API Key；**全链路（Mock 提供方）✅** | Mock 全链路 8 项 + AI 面板 E2E 16 项 + AiServiceTest/AiClientTest；配置 `AI_API_KEY` 后运行 `scripts/ai-smoke-test.mjs` 完成真实模型验证 |
@@ -157,7 +177,7 @@ AI_API_KEY=mock-test-key AI_BASE_URL=http://127.0.0.1:8099 <启动后端>
 | 密码安全 | ✅ | BCrypt；不返回哈希；日志不打印密码/Token |
 | WebSocket 未授权访问 | ✅ | 握手 Token 解析；join 权限校验；viewer/匿名禁写；房间隔离 |
 | 用户上传文件安全 | N/A | 项目不支持文件上传 |
-| Maven 测试通过 | ✅ | 46 项 BUILD SUCCESS |
+| Maven 测试通过 | ✅ | 52 项 BUILD SUCCESS |
 | 前端生产构建通过 | ✅ | vite build 成功 |
 
 ## 7. 已知未验证项（如实记录）
@@ -189,8 +209,9 @@ node scripts/ws-collab-test.mjs
 # 4) 前端 dev server + E2E
 cd frontend
 npm install
-npm run dev          # 终端 A
-npm run test:e2e     # 终端 B
+npm run dev            # 终端 A
+npm run test:e2e       # 终端 B：主 E2E 31 项
+npm run test:e2e:share # 分享权限 E2E 13 项
 
 # 5) 前端构建
 npm run build

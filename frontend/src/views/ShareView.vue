@@ -164,7 +164,7 @@ const canvasApi = useEditorCanvas({
   },
 })
 
-const { currentTool, currentColor, currentStrokeWidth, isDashed, canvasZoom, canUndo, canRedo } = canvasApi
+const { currentTool, currentColor, currentStrokeWidth, isDashed, canvasZoom, canUndo, canRedo, setTool, undo, redo, deleteActiveElement } = canvasApi
 
 const onColorInput = (e) => {
   currentColor.value = e.target.value

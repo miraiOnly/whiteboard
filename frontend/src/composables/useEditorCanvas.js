@@ -167,6 +167,14 @@ export function useEditorCanvas({ readonly: readonlyProp = false, onLocalOp, onC
     return c
   }
 
+  const cursorHandler = (opt) => {
+    if (!onCursor) return
+    const c = canvas.value
+    if (!c) return
+    const p = c.getPointer(opt.e)
+    onCursor(p.x, p.y)
+  }
+
   const bindCanvasEvents = (c) => {
     c.on('object:added', (e) => {
       if (isRemoteApplying.value || !e.target) return
@@ -191,11 +199,7 @@ export function useEditorCanvas({ readonly: readonlyProp = false, onLocalOp, onC
       record()
     })
 
-    c.on('mouse:move', (opt) => {
-      if (!onCursor) return
-      const p = c.getPointer(opt.e)
-      onCursor(p.x, p.y)
-    })
+    c.on('mouse:move', cursorHandler)
   }
 
   // ---------- 远端事件 ----------
@@ -373,6 +377,8 @@ export function useEditorCanvas({ readonly: readonlyProp = false, onLocalOp, onC
     c.off('mouse:down')
     c.off('mouse:move')
     c.off('mouse:up')
+    // off('mouse:move') 会移除光标监听，切换工具后需要重新绑定
+    if (onCursor) c.on('mouse:move', cursorHandler)
     isDrawingShape = false
     currentDrawingShape = null
     shapeStartPoint = null

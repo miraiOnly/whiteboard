@@ -10,6 +10,7 @@ import com.mirai.whiteboard.mapper.UserMapper;
 import com.mirai.whiteboard.security.JwtUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,7 +46,12 @@ public class AuthService {
         user.setUsername(username);
         user.setPasswordHash(passwordEncoder.encode(req.password()));
         user.setEmail(req.email() == null || req.email().isBlank() ? null : req.email().trim());
-        userMapper.insert(user);
+        try {
+            userMapper.insert(user);
+        } catch (DuplicateKeyException e) {
+            // 并发注册同名用户时唯一约束兜底，返回与预检查一致的 409
+            throw BizException.conflict("用户名已被注册");
+        }
         log.info("新用户注册: userId={}, username={}", user.getUserId(), user.getUsername());
         return buildAuthResponse(user);
     }

@@ -239,6 +239,14 @@ async function main() {
     check('匿名分享页实时看到 owner 新绘制的对象', liveSeenByViewer, `viewer count=${await objectCount(page2)}`)
     check('owner 端对象数为 3', (await objectCount(page1)) === 3)
 
+    // 远端光标：owner 在画布移动鼠标，匿名分享页显示对方光标
+    const upper1 = page1.locator('canvas.upper-canvas').first()
+    const box1 = await upper1.boundingBox()
+    await page1.mouse.move(box1.x + 300, box1.y + 200)
+    await page1.mouse.move(box1.x + 322, box1.y + 222)
+    await page2.locator('.remote-cursor').first().waitFor({ timeout: 8000 })
+    check('远端光标实时显示', true)
+
     // ---------- 五-1、断线自动重连 ----------
     console.log('\n[断线重连]')
     // 先等待自动保存完成，避免重连后的全量拉取丢失未保存操作
