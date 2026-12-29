@@ -682,6 +682,55 @@ export function useEditorCanvas({ readonly: readonlyProp = false, onLocalOp, onC
     return line
   }
 
+  /**
+   * 自动适配视图：内容较小/集中在局部时放大并居中，避免生成结果缩成一小块需要手动放大。
+   * 只放大不缩小（内容本身大于画布时保持 100%）。
+   */
+  const fitToContent = (options = {}) => {
+    const c = canvas.value
+    if (!c) return
+    const objects = c.getObjects()
+    if (objects.length === 0) return
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    for (const obj of objects) {
+      if (!obj.getBoundingRect) continue
+      const rect = obj.getBoundingRect()
+      if (!rect || !Number.isFinite(rect.left) || !Number.isFinite(rect.top)) continue
+      minX = Math.min(minX, rect.left)
+      minY = Math.min(minY, rect.top)
+      maxX = Math.max(maxX, rect.left + rect.width)
+      maxY = Math.max(maxY, rect.top + rect.height)
+    }
+    if (!Number.isFinite(minX)) return
+    const padding = options.padding ?? 36
+    const maxZoom = options.maxZoom ?? 2.5
+    // 以当前可见区域（侧栏打开时画布可见宽度 < 1200）为准，避免放大后右侧/底部被裁掉。
+    // 注意 fabric 会把 canvas 包进 .canvas-container，直接 parentElement 不是滚动宿主。
+    const host = canvasDom?.closest?.('.canvas-host') || canvasDom?.parentElement?.parentElement
+    const cw = Math.min(c.getWidth(), host?.clientWidth || c.getWidth())
+    const ch = Math.min(c.getHeight(), host?.clientHeight || c.getHeight())
+    const bw = Math.max(1, maxX - minX)
+    const bh = Math.max(1, maxY - minY)
+    const fitZoom = Math.min((cw - padding * 2) / bw, (ch - padding * 2) / bh)
+    const zoom = Math.max(1, Math.min(fitZoom, maxZoom))
+    if (zoom <= 1.001) {
+      canvasZoom.value = 1
+      return
+    }
+    const panX = (cw - bw * zoom) / 2 - minX * zoom
+    const panY = (ch - bh * zoom) / 2 - minY * zoom
+    c.setViewportTransform([zoom, 0, 0, zoom, panX, panY])
+    canvasZoom.value = zoom
+    if (host) {
+      host.scrollLeft = 0
+      host.scrollTop = 0
+    }
+    c.requestRenderAll()
+  }
+
   const renderMindmap = (nodes) => {
     const c = canvas.value
     if (!c || !Array.isArray(nodes) || nodes.length === 0) return []
@@ -756,6 +805,7 @@ export function useEditorCanvas({ readonly: readonlyProp = false, onLocalOp, onC
       if (parent && child) objects.push(createLineBetween(parent, child, { stroke: '#7fb3d5' }))
     }
     batchAdd(objects)
+    fitToContent()
     return objects
   }
 
@@ -799,6 +849,7 @@ export function useEditorCanvas({ readonly: readonlyProp = false, onLocalOp, onC
       if (from && to) objects.push(createLineBetween(from, to))
     }
     batchAdd(objects)
+    fitToContent()
     return objects
   }
 
@@ -880,6 +931,7 @@ export function useEditorCanvas({ readonly: readonlyProp = false, onLocalOp, onC
     createLineBetween,
     renderMindmap,
     renderGenerated,
+    fitToContent,
     clearAll,
     applyBrushStyle,
     resize,

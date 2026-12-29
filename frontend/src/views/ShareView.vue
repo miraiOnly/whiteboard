@@ -193,9 +193,10 @@ const initFromContent = async (content) => {
   const el = prepareCanvasElement()
   await canvasApi.initCanvas(el, content)
   canvasApi.setReadonly(!canEdit.value)
-  canvasApi.recordInitialState()
   canvasApi.bindGlobalWheelListener()
   if (canEdit.value) canvasApi.setTool('select')
+  canvasApi.fitToContent()
+  canvasApi.recordInitialState()
 }
 
 const resolveRole = async () => {
@@ -247,6 +248,7 @@ const reloadFromServer = async () => {
     const local = bufferedLocalOps
     bufferedLocalOps = []
     for (const op of local) canvasApi.enqueueRemoteOp(op)
+    canvasApi.fitToContent()
     if (local.length > 0) {
       saveState.value = 'dirty'
       scheduleAutosave()

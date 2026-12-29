@@ -264,7 +264,36 @@ public class AiService {
 
         List<Object> frames = new ArrayList<>();
         List<Object> labels = new ArrayList<>();
+        // 未被分组的对象保持原位，也加入障碍，避免分组框盖住它们
+        Set<String> groupedIds = new HashSet<>();
+        for (Map<String, Object> group : groups) {
+            Object idsObj = group.get("objectIds");
+            if (idsObj instanceof List<?> idList) {
+                for (Object id : idList) {
+                    groupedIds.add(String.valueOf(id));
+                }
+            }
+        }
         List<double[]> placedBoxes = new ArrayList<>();
+        for (Object o : objects) {
+            if (!(o instanceof Map<?, ?> raw)) {
+                continue;
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, Object> obj = (Map<String, Object>) raw;
+            if (CanvasContextExtractor.isAnnotation(obj)) {
+                continue;
+            }
+            String id = CanvasContextExtractor.str(obj.get("id"));
+            if (id != null && groupedIds.contains(id)) {
+                continue;
+            }
+            double[] corner = objectTopLeft(obj);
+            double[] size = objectSize(obj);
+            placedBoxes.add(new double[]{corner[0], corner[1], size[0], size[1]});
+        }
+        List<double[]> labelObstacles = new ArrayList<>();
+        Set<String> usedLabels = new HashSet<>();
         int moved = 0;
         for (Map<String, Object> group : groups) {
             @SuppressWarnings("unchecked")
@@ -283,6 +312,12 @@ public class AiService {
             groupObjects.sort(Comparator
                     .comparingDouble((Map<String, Object> o) -> CanvasContextExtractor.num(o.get("top")))
                     .thenComparingDouble(o -> CanvasContextExtractor.num(o.get("left"))));
+            String rawName = String.valueOf(group.get("name")).trim();
+            String groupName = rawName.isBlank() ? "未命名分组" : rawName;
+            // 组名与组内对象文字相同时（如对象“操作系统” + 分组“操作系统”），不再重复生成标题
+            boolean titleDuplicated = groupObjects.stream()
+                    .map(o -> CanvasContextExtractor.str(o.get("text")))
+                    .anyMatch(t -> t != null && t.trim().equalsIgnoreCase(groupName));
             int n = groupObjects.size();
             double[][] sizes = new double[n][];
             double maxW = 0;
@@ -306,6 +341,10 @@ public class AiService {
             double boxW = GROUP_PAD * 2 + (cols - 1) * GROUP_GAP;
             for (double w : colWidths) {
                 boxW += w;
+            }
+            // 分组框宽度至少容纳标题文字（避免标题溢出框外）
+            if (!titleDuplicated) {
+                boxW = Math.max(boxW, estimateTextWidth(groupName, 18) + GROUP_PAD * 2);
             }
             double boxH = GROUP_TITLE_H + GROUP_PAD * 2 + (rows - 1) * GROUP_GAP;
             for (double h : rowHeights) {
@@ -342,8 +381,14 @@ public class AiService {
             }
             frames.add(rectObject("ai-org-frame-" + UUID.randomUUID(), boxLeft, boxTop, boxW, boxH,
                     "rgba(52,152,219,0.05)", "#cfdae6", 1, 10));
-            labels.add(textObject("ai-org-label-" + UUID.randomUUID(), String.valueOf(group.get("name")),
-                    boxLeft + GROUP_PAD, boxTop + 7, 18, "#2471a3"));
+            if (!titleDuplicated) {
+                labels.add(textObject("ai-org-label-" + UUID.randomUUID(), groupName,
+                        boxLeft + GROUP_PAD, boxTop + 7, 18, "#2471a3"));
+                usedLabels.add(groupName);
+                // 标题此时还没加入画布对象列表，单独记录为标签避让障碍
+                labelObstacles.add(new double[]{boxLeft + GROUP_PAD, boxTop + 7,
+                        estimateTextWidth(groupName, 18), 18 * 1.3});
+            }
         }
         if (moved == 0) {
             throw BizException.badRequest("整理方案中没有可移动的对象");
@@ -392,12 +437,21 @@ public class AiService {
                     Math.toDegrees(Math.atan2(ady, adx)) + 90, "#2e86c1"));
             String label = CanvasContextExtractor.str(relation.get("label"));
             if (label != null && !label.isBlank()) {
-                double[] lp = relationLabelPosition(content, path, label.length(), 11);
-                Map<String, Object> labelObj = textObject("ai-org-rel-label-" + UUID.randomUUID(), label,
-                        lp[0], lp[1], 11, "#5d6d7e");
-                // 白色半透明底，避免与连线/相邻文字视觉混在一起
-                labelObj.put("backgroundColor", "rgba(255,255,255,0.85)");
-                relationLabels.add(labelObj);
+                String normalized = label.trim();
+                // 相同关系标签只显示一次（如多条“属于”），避免画布上重复文字
+                if (!usedLabels.contains(normalized)) {
+                    double[] lp = relationLabelPosition(content, path, normalized, 11, labelObstacles);
+                    if (lp != null) {
+                        Map<String, Object> labelObj = textObject("ai-org-rel-label-" + UUID.randomUUID(),
+                                normalized, lp[0], lp[1], 11, "#5d6d7e");
+                        // 白色半透明底，避免与连线/相邻文字视觉混在一起
+                        labelObj.put("backgroundColor", "rgba(255,255,255,0.85)");
+                        relationLabels.add(labelObj);
+                        usedLabels.add(normalized);
+                        labelObstacles.add(new double[]{lp[0], lp[1],
+                                Math.max(24, textEm(normalized) * 11), 11 * 1.3});
+                    }
+                }
             }
             relationCount++;
         }
@@ -765,6 +819,25 @@ public class AiService {
         return 1.0;
     }
 
+    /**
+     * 估算文本宽度（以 em 计）：ASCII 约 0.6em，中文/全角约 1em。
+     */
+    private static double textEm(String text) {
+        double em = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\n' || c == '\r') {
+                continue;
+            }
+            em += c < 128 ? 0.6 : 1.0;
+        }
+        return Math.max(1.0, em);
+    }
+
+    private static double estimateTextWidth(String text, double fontSize) {
+        return Math.max(40, textEm(text) * fontSize);
+    }
+
     private static double[] objectSize(Map<String, Object> obj) {
         double width = Math.max(0, CanvasContextExtractor.num(obj.get("width")) * scaleOf(obj.get("scaleX")));
         double height = Math.max(0, CanvasContextExtractor.num(obj.get("height")) * scaleOf(obj.get("scaleY")));
@@ -776,12 +849,12 @@ public class AiService {
                     fontSize = 16;
                 }
                 String[] lines = text.split("\n", -1);
-                int maxChars = 0;
+                double maxEm = 0;
                 for (String line : lines) {
-                    maxChars = Math.max(maxChars, line.length());
+                    maxEm = Math.max(maxEm, textEm(line));
                 }
                 if (width <= 0) {
-                    width = Math.max(40, maxChars * fontSize * 0.95);
+                    width = Math.max(40, maxEm * fontSize);
                 }
                 if (height <= 0) {
                     height = Math.max(fontSize * 1.3, lines.length * fontSize * 1.3);
@@ -833,16 +906,12 @@ public class AiService {
 
     /**
      * 为关系标签找一个不压住任何对象的位置：沿连线（可能是折线）的每一段尝试多个比例点与法向偏移，
-     * 返回标签左上角坐标（优先较长的线段，且需在画布内）。
+     * 返回标签左上角坐标（优先较长的线段，且需在画布内）；找不到空位返回 null（宁可不显示也不压字）。
      */
     private static double[] relationLabelPosition(Map<String, Object> content, List<double[]> path,
-                                                  int labelChars, int fontSize) {
-        double width = Math.max(40, Math.max(1, labelChars) * fontSize * 0.95);
+                                                  String label, int fontSize, List<double[]> extraObstacles) {
+        double width = Math.max(24, textEm(label) * fontSize);
         double height = fontSize * 1.3;
-        double[] first = path.get(0);
-        double[] last = path.get(path.size() - 1);
-        double fallbackLeft = Math.max(0, (first[0] + last[0]) / 2 - width / 2);
-        double fallbackTop = Math.max(0, (first[1] + last[1]) / 2 - height / 2);
         List<double[]> segs = new ArrayList<>();
         for (int s = 0; s + 1 < path.size(); s++) {
             double[] a = path.get(s);
@@ -853,8 +922,8 @@ public class AiService {
             }
         }
         segs.sort((p, q) -> Double.compare(q[4], p[4]));
-        double[] ratios = {0.5, 0.35, 0.65, 0.2, 0.8};
-        double[] offsets = {10, -10, 18, -18, 28, -28, 38, -38};
+        double[] ratios = {0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9};
+        double[] offsets = {10, -10, 18, -18, 28, -28, 38, -38, 48, -48, 58, -58};
         for (double[] seg : segs) {
             double dx = seg[2] - seg[0];
             double dy = seg[3] - seg[1];
@@ -868,13 +937,13 @@ public class AiService {
                     double left = px - width / 2;
                     double top = py - height / 2;
                     boolean insideCanvas = left >= 0 && top >= 0 && left + width <= 1200 && top + height <= 800;
-                    if (insideCanvas && !labelOverlapsAnyObject(content, left, top, width, height)) {
+                    if (insideCanvas && !labelOverlapsAnyObject(content, left, top, width, height, extraObstacles)) {
                         return new double[]{left, top};
                     }
                 }
             }
         }
-        return new double[]{fallbackLeft, fallbackTop};
+        return null;
     }
 
     /**
@@ -982,7 +1051,7 @@ public class AiService {
     }
 
     private static boolean labelOverlapsAnyObject(Map<String, Object> content, double left, double top,
-                                                  double width, double height) {
+                                                  double width, double height, List<double[]> extraObstacles) {
         double margin = 4;
         for (Map<String, Object> obj : CanvasContextExtractor.objects(content)) {
             // 标注中只有分组标题（ai-org-label-）需要作为标签避让障碍；框/线/箭头/关系标签不算
@@ -994,6 +1063,13 @@ public class AiService {
             double[] size = objectSize(obj);
             boolean overlapX = left - margin < corner[0] + size[0] && left + width + margin > corner[0];
             boolean overlapY = top - margin < corner[1] + size[1] && top + height + margin > corner[1];
+            if (overlapX && overlapY) {
+                return true;
+            }
+        }
+        for (double[] box : extraObstacles) {
+            boolean overlapX = left - margin < box[0] + box[2] && left + width + margin > box[0];
+            boolean overlapY = top - margin < box[1] + box[3] && top + height + margin > box[1];
             if (overlapX && overlapY) {
                 return true;
             }

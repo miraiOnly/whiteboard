@@ -248,8 +248,8 @@ class AiServiceTest {
         // 网格 2 列：maxW=136.8, maxH=24；单元格起点 (518, 352)
         assertThat(CanvasContextExtractor.num(o1.get("left"))).isEqualTo(518.0);
         assertThat(CanvasContextExtractor.num(o1.get("top"))).isEqualTo(353.6);
-        // 第二列按列宽：518 + 列宽136.8 + 26 = 680.8
-        assertThat(CanvasContextExtractor.num(o2.get("left"))).isEqualTo(680.8);
+        // 第二列按列宽：o1 文本宽度估算 7em×16=112 → 518 + 112 + 26 = 656
+        assertThat(CanvasContextExtractor.num(o2.get("left"))).isEqualTo(656.0);
         assertThat(CanvasContextExtractor.num(o2.get("top"))).isEqualTo(352.0);
         // 标注：分组框在最底层、标题在最上层
         assertThat(all.get(0).get("id").toString()).startsWith("ai-org-frame-");
@@ -377,6 +377,42 @@ class AiServiceTest {
         assertThat(relLabel.get("text")).isEqualTo("关系");
         // 标签避开对象：放在线段上方（top < 136）
         assertThat(CanvasContextExtractor.num(relLabel.get("top"))).isLessThan(136.0);
+    }
+
+    @Test
+    void applyOrganizeSkipsDuplicatedTitleAndRepeatedLabels() {
+        Map<String, Object> t1 = obj("i-text", "操作系统", 50, 50, "t1");
+        t1.put("width", 88);
+        t1.put("height", 25);
+        Map<String, Object> t2 = obj("i-text", "xv6", 300, 50, "t2");
+        t2.put("width", 40);
+        t2.put("height", 25);
+        Map<String, Object> content = new LinkedHashMap<>();
+        content.put("objects", new ArrayList<Object>(List.of(t1, t2)));
+        board.setContent(content);
+
+        Map<String, Object> plan = new LinkedHashMap<>();
+        plan.put("groups", List.of(Map.of("name", "操作系统", "objectIds", List.of("t1", "t2"),
+                "targetLeft", 100, "targetTop", 100)));
+        plan.put("relations", List.of(
+                Map.of("fromId", "t2", "toId", "t1", "label", "实例"),
+                Map.of("fromId", "t1", "toId", "t2", "label", "实例")));
+        Map<String, Object> result = service.applyOrganize(new AiApplyRequest("b1", plan, null), 1L);
+
+        assertThat(result.get("relations")).isEqualTo(2);
+        // 1 框 + 2 段直线 + 2 箭头 + 1 个关系标签（重复“实例”只显示一次）；分组标题与对象同名被跳过
+        assertThat(result.get("annotations")).isEqualTo(6);
+        ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(whiteboardMapper).updateContent(eq("b1"), captor.capture());
+        List<Map<String, Object>> all = CanvasContextExtractor.objects(captor.getValue());
+        assertThat(all.stream().filter(o -> String.valueOf(o.get("id")).startsWith("ai-org-frame-")).count()).isEqualTo(1);
+        assertThat(all.stream().filter(o -> String.valueOf(o.get("id")).startsWith("ai-org-label-")).count()).isZero();
+        assertThat(all.stream().filter(o -> String.valueOf(o.get("id")).startsWith("ai-org-rel-label-")).count()).isEqualTo(1);
+        Map<String, Object> relLabel = all.stream()
+                .filter(o -> String.valueOf(o.get("id")).startsWith("ai-org-rel-label-")).findFirst().orElseThrow();
+        assertThat(relLabel.get("text")).isEqualTo("实例");
+        // 组名与对象文字相同时不生成标题，但对象与框仍保留
+        assertThat(all.stream().filter(o -> !CanvasContextExtractor.isAnnotation(o)).count()).isEqualTo(2);
     }
 
     @Test

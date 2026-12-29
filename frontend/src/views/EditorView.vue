@@ -211,11 +211,13 @@ const initFromContent = async (content) => {
   const el = prepareCanvasElement()
   await canvasApi.initCanvas(el, content)
   canvasApi.setReadonly(!canEdit.value)
-  canvasApi.recordInitialState()
   canvasApi.bindGlobalWheelListener()
   if (canEdit.value) {
     canvasApi.setTool('select')
   }
+  // 加载/重载后自动适配视图：内容较小则放大铺满，避免“生成结果缩成一小块”
+  canvasApi.fitToContent()
+  canvasApi.recordInitialState()
 }
 
 const loadBoard = async () => {
@@ -257,6 +259,8 @@ const reloadFromServer = async () => {
     const local = bufferedLocalOps
     bufferedLocalOps = []
     for (const op of local) canvasApi.enqueueRemoteOp(op)
+    // 缓冲操作重放后重新适配（例如整理应用后布局变化）
+    canvasApi.fitToContent()
     if (local.length > 0) {
       saveState.value = 'dirty'
       scheduleAutosave()

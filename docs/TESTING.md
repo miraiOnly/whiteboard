@@ -6,7 +6,7 @@
 
 | 测试集 | 数量 | 结果 | 命令 |
 |---|---|---|---|
-| 后端 JUnit（MockMvc 集成 + 单元 + 真实 WebSocket 传输层） | 55 | ✅ 全部通过 | `cd backend && mvnw test`（需 `DB_PASSWORD` 环境变量） |
+| 后端 JUnit（MockMvc 集成 + 单元 + 真实 WebSocket 传输层） | 56 | ✅ 全部通过 | `cd backend && mvnw test`（需 `DB_PASSWORD` 环境变量） |
 | REST API 冒烟 | 52 | ✅ 全部通过 | `node scripts/api-smoke-test.mjs` |
 | WebSocket 协作协议 | 23 | ✅ 全部通过 | `node scripts/ws-collab-test.mjs` |
 | 浏览器 E2E（真实 Edge，含断线重连/远端光标） | 31 | ✅ 全部通过 | `cd frontend && npm run test:e2e` |
@@ -29,7 +29,7 @@
 | `BoardApiTest` | 5 | 白板 CRUD；中文标题与内容；Fabric 对象字段与 id 持久化；越权访问 404/403；viewer/editor/owner 权限矩阵；成员增删改；分享角色/有效期/撤销/过期；匿名通过 editor 分享链接写；历史无主白板认领；旧接口兼容 |
 | `CollaborationServiceTest` | 8 | 加入房间与成员列表；广播跳过发送者并回 ack；eventId 去重；viewer 403；匿名只读；非法事件类型/未加入 400；房间隔离；离开通知；保存清空 pendingOps 与补发；光标广播；删除白板关闭会话 |
 | `PermissionServiceTest` | 7 | 成员角色优先、分享角色、匿名永不为写、撤销/过期/跨白板链接忽略、viewer 写入被拒、无权限 404、白板不存在 404 |
-| `AiServiceTest` | 14 | 总结解析/非 JSON 报错、问答上下文与历史裁剪、导图父节点/自环/重复 id 修复、生成内容类型过滤与坐标裁剪、整理方案 id 过滤与去重与**关系校验**、**整理网格布局（自适应列数/列宽行高/origin/尺寸）**、**分组框+标题+连线/箭头/标签生成与位置**、**关系连线裁到对象边缘**、**连线绕障（穿过对象时走上方/下方折线）**、**层次（框→线→对象→标签）与关系标签避让/白底**、**组间重叠自动避让**、**再次整理替换旧标注**、空方案 400、空白板总结 |
+| `AiServiceTest` | 15 | 总结解析/非 JSON 报错、问答上下文与历史裁剪、导图父节点/自环/重复 id 修复、生成内容类型过滤与坐标裁剪、整理方案 id 过滤与去重与**关系校验**、**整理网格布局（自适应列数/列宽行高/origin/尺寸，文本宽度按中英文字符估算）**、**分组框+标题+连线/箭头/标签生成与位置**、**分组框宽度至少容纳标题**、**关系连线裁到对象边缘**、**连线绕障（穿过对象时走上方/下方折线）**、**层次（框→线→对象→标签）与关系标签避让/白底/无空位则隐藏**、**组间及未分组对象避让**、**组名与对象文字相同时不生成标题、重复关系标签只显示一次**、**再次整理替换旧标注**、空方案 400、空白板总结 |
 | `AiClientTest` | 3 | 模拟 `/chat/completions`：Bearer 头与请求体（model/response_format）、429/500 错误映射 502、未配置 503 |
 | `CanvasContextExtractorTest` | 5 | 文本/形状/路径提炼、路径坐标过滤、空输入、兜底 id、截断预算 |
 | `WebSocketIntegrationTest` | 4 | **真实随机端口 + 真实握手**：JWT/匿名/分享链接鉴权、加入房间与成员列表、广播与 ack、eventId 去重、viewer 403、匿名只读、房间隔离、pendingOps 补发与保存后清空、光标、离开通知、ping/pong、非法消息 |
@@ -40,7 +40,7 @@
 
 ```
 Tests run: 3,  Failures: 0 -- AiClientTest
-Tests run: 14, Failures: 0 -- AiServiceTest
+Tests run: 15, Failures: 0 -- AiServiceTest
 Tests run: 5,  Failures: 0 -- CanvasContextExtractorTest
 Tests run: 2,  Failures: 0 -- AuthApiTest
 Tests run: 5,  Failures: 0 -- BoardApiTest
@@ -49,7 +49,7 @@ Tests run: 7,  Failures: 0 -- PermissionServiceTest
 Tests run: 4,  Failures: 0 -- WebSocketIntegrationTest
 Tests run: 6,  Failures: 0 -- AuthServiceTest
 Tests run: 1,  Failures: 0 -- WhiteboardBackendApplicationTests
-Tests run: 55, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 56, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
@@ -133,11 +133,13 @@ BUILD SUCCESS
 - “问答”发送“这个白板讲了什么？” → 回复准确概括白板三条内容（真实模型输出）
 - 整理（真实 8 条文本）：预览 4 个分组（项目目标/核心需求/待办事项/风险项）+ 6 条逻辑关系 → 确认应用后原对象网格重排、生成 4 个分组框与标题、6 条带箭头连线与标签（共 26 个标注、34 个对象）
 - 整理（真实编程语言白板 7 条文本，优化验证）：预览 2 组（编程语言/操作系统）+ 5 条关系（属于/抽象层级/实例）→ 应用后 2 个分组框 + 2 个标题 + 23 个标注（9 段绕障连线 + 5 箭头 + 5 关系标签），原 7 个对象全部保留
-- 视觉检查：连线若穿过中间文字会自动绕到对象上方折行；关系标签带白底并避让对象与分组标题，文本不再被线压住
+- 视觉检查：连线若穿过中间文字会自动绕到对象上方折行；关系标签带白底并避让对象/分组标题/已放置标签，文本不再被线压住
+- 整理（真实编程语言白板，最终验证，2026-12-29）：预览 2 组（编程语言/操作系统）+ 5 条关系 → 应用后对象 27 个、标注 20 个、2 个分组框；由于组名“操作系统”与组内对象文字相同，仅生成 1 个分组标题（“编程语言”），不再重复；关系标签只出现“属于 / 抽象层次 / 实例”各一次（重复标签去重）；无空分组框、无文字溢出；
+- 自动适配视图：加载后自动放大 164%，整理应用后按当前可见区域自动适配为 117%，整理后的两个分组框完整显示在可见画布内（不会因侧栏打开而裁掉右侧）
 
-截图：`docs/screenshots/09-ai-real-deepseek.png`、`docs/screenshots/10-ai-organize-real.png`、`docs/screenshots/11-ai-organize-labels.png`。
+截图：`docs/screenshots/09-ai-real-deepseek.png`、`docs/screenshots/10-ai-organize-real.png`、`docs/screenshots/11-ai-organize-labels.png`、`docs/screenshots/12-ai-organize-autofit.png`。
 
-> 说明：本次调用产生少量 DeepSeek API 用量。AI 问答回复按纯文本展示（Markdown 标记不渲染）；Mock 全链路验证（见 5-3）仍保留，用于无 Key 环境回归。
+> 说明：本次调用产生少量 DeepSeek API 用量。AI 问答回复按纯文本展示（Markdown 标记不渲染）；Mock 全链路验证（见 5-3）仍保留，用于无 Key 环境回归。验证过程中观察到 DeepSeek 偶发返回 500 `internal_error`（两次，重试后成功），属于模型服务波动，前端会提示错误；不影响本地代码链路。
 
 ## 5-3. AI 全链路验证（Mock 提供方，非真实模型）
 
@@ -175,6 +177,7 @@ AI_API_KEY=mock-test-key AI_BASE_URL=http://127.0.0.1:8099 <启动后端>
 - 整理预览：2 个分组 + 逻辑关系清单（含“关联”标签）且**不修改画布**；整理前白板已保存 18 个对象
 - 整理应用：toast 提示；画布重新加载为 28 个对象（原 18 + 10 个标注）；原 18 个对象全部移动且全部保留；2 个分组框 + 2 个分组标题；每条关系 1 个箭头、连线至少 1 段；分组框位于内容最底层
 - 层次检查：分组框 → 关系连线/箭头 → 原始对象 → 分组标题/关系标签（线不压在字上、标签在最上层）
+- 加载/生成/整理后视图自动适配（真实浏览器验证见 5-2 与截图 12）；自动适配按当前可见区域计算，避免侧栏打开时右侧被裁切
 
 截图：`docs/screenshots/08-ai-summary.png`。
 
@@ -196,6 +199,7 @@ AI_API_KEY=mock-test-key AI_BASE_URL=http://127.0.0.1:8099 <启动后端>
 | 不同白板消息不串 | ✅ | WS 测试 |
 | AI 总结 / 问答 / 导图 / 内容生成 / 整理预览应用（真实模型） | ✅ | 真实 DeepSeek 验证：后端 11 项 + 浏览器面板总结/问答/整理（见 5-2）；Mock 全链路 11 项 + AI 面板 E2E 21 项 + AiServiceTest/AiClientTest |
 | AI 整理体现结构：组内网格重排 + 分组框/标题 + 关系连线/箭头/标签 + 组间避让 + 预览确认 | ✅ | 真实 DeepSeek：4 组/6 关系/26 标注（截图 10）；Mock E2E：2 组/2 关系/10 标注，原 18 对象全部保留；AiServiceTest 覆盖布局、关系、避让、替换旧标注 |
+| AI 整理去重/框内/自动放大：组名=对象文字不重复标题、重复关系标签只显示一次、标题不溢出框、未分组对象不被框盖住、生成后自动适配视图不裁切 | ✅ | AiServiceTest（去重/标题宽度/未分组对象/标签无空位隐藏）+ 真实 DeepSeek 编程语言白板（标题仅“编程语言”、标签“属于/抽象层次/实例”各 1 次、自动缩放 164%→117%、可见区域内完整显示，截图 12） |
 | AI 调用失败系统不崩溃、未配置有明确提示 | ✅ | E2E（未配置提示）+ AiClientTest（429/500/未配置） |
 | 模型输出结构校验（id/坐标/成环） | ✅ | AiServiceTest |
 | API Key 不出现在前端/仓库/日志 | ✅ | 配置走环境变量；仓库扫描无 Key；前端无 Key；status 不返回 Key；日志不打印 Key |
@@ -204,7 +208,7 @@ AI_API_KEY=mock-test-key AI_BASE_URL=http://127.0.0.1:8099 <启动后端>
 | 密码安全 | ✅ | BCrypt；不返回哈希；日志不打印密码/Token |
 | WebSocket 未授权访问 | ✅ | 握手 Token 解析；join 权限校验；viewer/匿名禁写；房间隔离 |
 | 用户上传文件安全 | N/A | 项目不支持文件上传 |
-| Maven 测试通过 | ✅ | 55 项 BUILD SUCCESS |
+| Maven 测试通过 | ✅ | 56 项 BUILD SUCCESS |
 | 前端生产构建通过 | ✅ | vite build 成功 |
 
 ## 7. 已知未验证项（如实记录）
