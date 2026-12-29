@@ -349,7 +349,8 @@ public class AiService {
             throw BizException.badRequest("整理方案中没有可移动的对象");
         }
         // 逻辑关系连线：所有对象排布完成后再按最终中心点生成
-        List<Object> relationObjects = new ArrayList<>();
+        List<Object> relationLines = new ArrayList<>();
+        List<Object> relationLabels = new ArrayList<>();
         int relationCount = 0;
         for (Map<String, Object> relation : relations) {
             Map<String, Object> from = CanvasContextExtractor.findById(content, String.valueOf(relation.get("fromId")));
@@ -362,29 +363,52 @@ public class AiService {
             // 连线从对象边缘出发，避免穿过文字/图形中心
             double[] start = edgePoint(from, fc, tc);
             double[] end = edgePoint(to, tc, fc);
-            double dx = end[0] - start[0];
-            double dy = end[1] - start[1];
-            double len = Math.hypot(dx, dy);
-            if (len < 1) {
+            if (Math.hypot(end[0] - start[0], end[1] - start[1]) < 1) {
                 continue;
             }
-            relationObjects.add(lineObject("ai-org-line-" + UUID.randomUUID(), start, end, "#2e86c1", 2.5));
-            relationObjects.add(triangleObject("ai-org-arrow-" + UUID.randomUUID(),
-                    end[0] - dx / len * 9, end[1] - dy / len * 9,
-                    Math.toDegrees(Math.atan2(dy, dx)) + 90, "#2e86c1"));
+            // 直线若会穿过其他对象，则绕到对象上方/下方走折线，避免线压在文字上
+            List<double[]> path = routeRelation(content, from, to, start, end);
+            double arrowX = start[0];
+            double arrowY = start[1];
+            for (int s = 0; s + 1 < path.size(); s++) {
+                double[] p1 = path.get(s);
+                double[] p2 = path.get(s + 1);
+                if (Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) < 1) {
+                    continue;
+                }
+                relationLines.add(lineObject("ai-org-line-" + UUID.randomUUID(), p1, p2, "#2e86c1", 2.5));
+                arrowX = p2[0];
+                arrowY = p2[1];
+            }
+            double[] beforeLast = path.get(path.size() - 2);
+            double adx = arrowX - beforeLast[0];
+            double ady = arrowY - beforeLast[1];
+            double alen = Math.hypot(adx, ady);
+            if (alen < 1) {
+                continue;
+            }
+            relationLines.add(triangleObject("ai-org-arrow-" + UUID.randomUUID(),
+                    arrowX - adx / alen * 9, arrowY - ady / alen * 9,
+                    Math.toDegrees(Math.atan2(ady, adx)) + 90, "#2e86c1"));
             String label = CanvasContextExtractor.str(relation.get("label"));
             if (label != null && !label.isBlank()) {
-                relationObjects.add(textObject("ai-org-rel-label-" + UUID.randomUUID(), label,
-                        (start[0] + end[0]) / 2 + 6, (start[1] + end[1]) / 2 - 10, 11, "#5d6d7e"));
+                double[] lp = relationLabelPosition(content, path, label.length(), 11);
+                Map<String, Object> labelObj = textObject("ai-org-rel-label-" + UUID.randomUUID(), label,
+                        lp[0], lp[1], 11, "#5d6d7e");
+                // 白色半透明底，避免与连线/相邻文字视觉混在一起
+                labelObj.put("backgroundColor", "rgba(255,255,255,0.85)");
+                relationLabels.add(labelObj);
             }
             relationCount++;
         }
-        // 分组框放在最底层，标题与关系连线放在最上层
-        if (!frames.isEmpty()) {
-            objects.addAll(0, frames);
-        }
+        // 层次：分组框（最底）→ 关系连线/箭头 → 原始对象 → 分组标题/关系标签（最上），
+        // 连线不压在文字/图形上，标签带底色浮在最上层
+        List<Object> below = new ArrayList<>();
+        below.addAll(frames);
+        below.addAll(relationLines);
+        objects.addAll(0, below);
         objects.addAll(labels);
-        objects.addAll(relationObjects);
+        objects.addAll(relationLabels);
 
         whiteboardMapper.updateContent(req.boardId(), content);
         collaborationService.notifyReload(req.boardId());
@@ -394,7 +418,7 @@ public class AiService {
         result.put("moved", moved);
         result.put("groups", groups.size());
         result.put("relations", relationCount);
-        result.put("annotations", frames.size() + labels.size() + relationObjects.size());
+        result.put("annotations", frames.size() + labels.size() + relationLines.size() + relationLabels.size());
         result.put("note", plan.get("note"));
         return result;
     }
@@ -805,6 +829,176 @@ public class AiService {
         }
         tMin = Math.min(tMin, 1.0);
         return new double[]{center[0] + dx * tMin, center[1] + dy * tMin};
+    }
+
+    /**
+     * 为关系标签找一个不压住任何对象的位置：沿连线（可能是折线）的每一段尝试多个比例点与法向偏移，
+     * 返回标签左上角坐标（优先较长的线段，且需在画布内）。
+     */
+    private static double[] relationLabelPosition(Map<String, Object> content, List<double[]> path,
+                                                  int labelChars, int fontSize) {
+        double width = Math.max(40, Math.max(1, labelChars) * fontSize * 0.95);
+        double height = fontSize * 1.3;
+        double[] first = path.get(0);
+        double[] last = path.get(path.size() - 1);
+        double fallbackLeft = Math.max(0, (first[0] + last[0]) / 2 - width / 2);
+        double fallbackTop = Math.max(0, (first[1] + last[1]) / 2 - height / 2);
+        List<double[]> segs = new ArrayList<>();
+        for (int s = 0; s + 1 < path.size(); s++) {
+            double[] a = path.get(s);
+            double[] b = path.get(s + 1);
+            double len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+            if (len >= 16) {
+                segs.add(new double[]{a[0], a[1], b[0], b[1], len});
+            }
+        }
+        segs.sort((p, q) -> Double.compare(q[4], p[4]));
+        double[] ratios = {0.5, 0.35, 0.65, 0.2, 0.8};
+        double[] offsets = {10, -10, 18, -18, 28, -28, 38, -38};
+        for (double[] seg : segs) {
+            double dx = seg[2] - seg[0];
+            double dy = seg[3] - seg[1];
+            double len = seg[4];
+            double nx = -dy / len;
+            double ny = dx / len;
+            for (double ratio : ratios) {
+                for (double offset : offsets) {
+                    double px = seg[0] + dx * ratio + nx * offset;
+                    double py = seg[1] + dy * ratio + ny * offset;
+                    double left = px - width / 2;
+                    double top = py - height / 2;
+                    boolean insideCanvas = left >= 0 && top >= 0 && left + width <= 1200 && top + height <= 800;
+                    if (insideCanvas && !labelOverlapsAnyObject(content, left, top, width, height)) {
+                        return new double[]{left, top};
+                    }
+                }
+            }
+        }
+        return new double[]{fallbackLeft, fallbackTop};
+    }
+
+    /**
+     * 关系连线避障：若两点直线会穿过其他对象，则改走“起点向上/下 → 水平 → 终点向下/上”的折线绕开。
+     */
+    private static List<double[]> routeRelation(Map<String, Object> content, Map<String, Object> from,
+                                                Map<String, Object> to, double[] start, double[] end) {
+        double[] blocking = blockingObstacleRange(content, from, to, start, end);
+        if (blocking == null) {
+            return List.of(start, end);
+        }
+        double laneAbove = blocking[0] - 16;
+        double laneBelow = blocking[1] + 16;
+        for (double lane : new double[]{laneAbove, laneBelow}) {
+            if (lane < 6 || lane > 794) {
+                continue;
+            }
+            List<double[]> path = List.of(start,
+                    new double[]{start[0], lane},
+                    new double[]{end[0], lane},
+                    end);
+            if (!pathBlocked(content, from, to, path)) {
+                return path;
+            }
+        }
+        return List.of(start, end);
+    }
+
+    private static boolean pathBlocked(Map<String, Object> content, Map<String, Object> from,
+                                       Map<String, Object> to, List<double[]> path) {
+        for (int s = 0; s + 1 < path.size(); s++) {
+            double[] a = path.get(s);
+            double[] b = path.get(s + 1);
+            if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1) {
+                continue;
+            }
+            if (blockingObstacleRange(content, from, to, a, b) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 返回与线段相交的障碍对象的纵向范围 [minTop, maxBottom]，无相交返回 null */
+    private static double[] blockingObstacleRange(Map<String, Object> content, Map<String, Object> from,
+                                                  Map<String, Object> to, double[] a, double[] b) {
+        double minTop = Double.POSITIVE_INFINITY;
+        double maxBottom = Double.NEGATIVE_INFINITY;
+        double margin = 4;
+        for (Map<String, Object> obj : CanvasContextExtractor.objects(content)) {
+            if (CanvasContextExtractor.isAnnotation(obj) || obj == from || obj == to) {
+                continue;
+            }
+            double[] corner = objectTopLeft(obj);
+            double[] size = objectSize(obj);
+            double left = corner[0] - margin;
+            double top = corner[1] - margin;
+            double right = corner[0] + size[0] + margin;
+            double bottom = corner[1] + size[1] + margin;
+            if (segmentIntersectsBox(a[0], a[1], b[0], b[1], left, top, right, bottom)) {
+                minTop = Math.min(minTop, corner[1]);
+                maxBottom = Math.max(maxBottom, corner[1] + size[1]);
+            }
+        }
+        if (!Double.isFinite(minTop)) {
+            return null;
+        }
+        return new double[]{minTop, maxBottom};
+    }
+
+    /** 线段与轴对齐矩形是否相交（Liang–Barsky 裁剪） */
+    private static boolean segmentIntersectsBox(double x1, double y1, double x2, double y2,
+                                                double left, double top, double right, double bottom) {
+        double dx = x2 - x1;
+        double dy = y2 - y1;
+        double[] p = {-dx, dx, -dy, dy};
+        double[] q = {x1 - left, right - x1, y1 - top, bottom - y1};
+        double t0 = 0;
+        double t1 = 1;
+        for (int i = 0; i < 4; i++) {
+            if (Math.abs(p[i]) < 1e-9) {
+                if (q[i] < 0) {
+                    return false;
+                }
+            } else {
+                double t = q[i] / p[i];
+                if (p[i] < 0) {
+                    if (t > t1) {
+                        return false;
+                    }
+                    if (t > t0) {
+                        t0 = t;
+                    }
+                } else {
+                    if (t < t0) {
+                        return false;
+                    }
+                    if (t < t1) {
+                        t1 = t;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean labelOverlapsAnyObject(Map<String, Object> content, double left, double top,
+                                                  double width, double height) {
+        double margin = 4;
+        for (Map<String, Object> obj : CanvasContextExtractor.objects(content)) {
+            // 标注中只有分组标题（ai-org-label-）需要作为标签避让障碍；框/线/箭头/关系标签不算
+            if (CanvasContextExtractor.isAnnotation(obj)
+                    && !String.valueOf(obj.get("id")).startsWith("ai-org-label-")) {
+                continue;
+            }
+            double[] corner = objectTopLeft(obj);
+            double[] size = objectSize(obj);
+            boolean overlapX = left - margin < corner[0] + size[0] && left + width + margin > corner[0];
+            boolean overlapY = top - margin < corner[1] + size[1] && top + height + margin > corner[1];
+            if (overlapX && overlapY) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

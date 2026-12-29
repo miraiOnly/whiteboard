@@ -180,12 +180,17 @@ async function main() {
 
     await page.getByRole('button', { name: '确认应用整理' }).click()
     await page.locator('.toast', { hasText: '整理已应用' }).waitFor({ timeout: 20000 })
-    // 应用后：18 个原对象重新网格排布 + 2 分组框 + 2 标题 + 2×(连线+箭头+关系标签)=10 个标注 → 共 28 个对象
-    await page.waitForFunction(() => window.__wbCanvas?.value?.getObjects?.().length === 28, null, { timeout: 20000 })
-    check('确认后画布重新加载（原 18 对象 + 10 个分组/关系标注 = 28）', (await objectCount(page)) === 28, `count=${await objectCount(page)}`)
 
+    // 应用后标注数量取决于连线是否需要绕障（折线会拆成多段），以数据库结果为准等待画布重载完成
     const after = await api(`/boards/${boardId}`, { token })
     const afterObjs = after.payload?.data?.content?.objects || []
+    await page.waitForFunction(
+      (expected) => window.__wbCanvas?.value?.getObjects?.().length === expected,
+      afterObjs.length,
+      { timeout: 20000 },
+    )
+    check('确认后画布重新加载为数据库最新内容（原对象 + 分组/关系标注）', (await objectCount(page)) === afterObjs.length,
+      `count=${afterObjs.length}`)
     const realAfter = afterObjs.filter((o) => !String(o.id || '').startsWith('ai-org-'))
     const annotObjs = afterObjs.filter((o) => String(o.id || '').startsWith('ai-org-'))
     const moved = realAfter.filter((o) => {
@@ -197,10 +202,19 @@ async function main() {
     check('生成 2 个分组框与 2 个分组标题', annotObjs.filter((o) => String(o.id).startsWith('ai-org-frame-')).length === 2
       && annotObjs.filter((o) => String(o.id).startsWith('ai-org-label-')).length === 2,
       `annotations=${annotObjs.length}`)
-    check('生成 2 条关系连线与箭头', annotObjs.filter((o) => String(o.id).startsWith('ai-org-line-')).length === 2
-      && annotObjs.filter((o) => String(o.id).startsWith('ai-org-arrow-')).length === 2)
+    const lineCount = annotObjs.filter((o) => String(o.id).startsWith('ai-org-line-')).length
+    const arrowCount = annotObjs.filter((o) => String(o.id).startsWith('ai-org-arrow-')).length
+    check('每条关系生成 1 个箭头，连线至少 1 段（可绕障拆分为多段）', arrowCount === 2 && lineCount >= 2,
+      `lines=${lineCount}, arrows=${arrowCount}`)
     const frameIds = annotObjs.filter((o) => String(o.id).startsWith('ai-org-frame-')).map((o) => o.id)
     check('分组框位于底层（内容顺序前 2 个）', afterObjs[0].id === frameIds[0] && afterObjs[1].id === frameIds[1])
+    const idxFirstReal = afterObjs.findIndex((o) => !String(o.id || '').startsWith('ai-org-'))
+    const idxLastLine = Math.max(
+      ...afterObjs.map((o, i) => (String(o.id || '').startsWith('ai-org-line-') || String(o.id || '').startsWith('ai-org-arrow-') ? i : -1)),
+    )
+    const idxFirstLabel = afterObjs.findIndex((o) => String(o.id || '').startsWith('ai-org-label-') || String(o.id || '').startsWith('ai-org-rel-label-'))
+    check('层次：分组框→连线→对象→标题/标签', idxLastLine < idxFirstReal && idxFirstReal < idxFirstLabel,
+      `lastLine=${idxLastLine}, firstReal=${idxFirstReal}, firstLabel=${idxFirstLabel}`)
 
     // 截图
     await page.locator('.ai-tab', { hasText: '总结' }).click()

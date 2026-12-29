@@ -325,6 +325,58 @@ class AiServiceTest {
         Map<String, Object> relLabel = all.stream()
                 .filter(o -> String.valueOf(o.get("id")).startsWith("ai-org-rel-label-")).findFirst().orElseThrow();
         assertThat(relLabel.get("text")).isEqualTo("依赖");
+        assertThat(relLabel.get("backgroundColor")).isEqualTo("rgba(255,255,255,0.85)");
+
+        // 层次：分组框 → 关系连线/箭头 → 原始对象 → 标题/标签（线不压在文字上）
+        List<String> order = all.stream().map(o -> String.valueOf(o.get("id"))).toList();
+        assertThat(order.get(0)).startsWith("ai-org-frame-");
+        assertThat(order.get(1)).startsWith("ai-org-line-");
+        assertThat(order.get(2)).startsWith("ai-org-arrow-");
+        assertThat(order.get(3)).isEqualTo("p1");
+        assertThat(order.get(4)).isEqualTo("p2");
+        assertThat(order.get(order.size() - 2)).startsWith("ai-org-label-");
+        assertThat(order.get(order.size() - 1)).startsWith("ai-org-rel-label-");
+    }
+
+    @Test
+    void applyOrganizeRoutesRelationAroundObstacle() {
+        Map<String, Object> a = obj("i-text", "A", 10, 50, "ra");
+        a.put("width", 80);
+        a.put("height", 20);
+        Map<String, Object> b = obj("i-text", "B", 200, 50, "rb");
+        b.put("width", 80);
+        b.put("height", 20);
+        Map<String, Object> c = obj("i-text", "C", 400, 50, "rc");
+        c.put("width", 80);
+        c.put("height", 20);
+        Map<String, Object> content = new LinkedHashMap<>();
+        content.put("objects", new ArrayList<Object>(List.of(a, b, c)));
+        board.setContent(content);
+
+        Map<String, Object> plan = new LinkedHashMap<>();
+        plan.put("groups", List.of(Map.of("name", "G", "objectIds", List.of("ra", "rb", "rc"),
+                "targetLeft", 100, "targetTop", 100)));
+        plan.put("relations", List.of(Map.of("fromId", "ra", "toId", "rc", "label", "关系")));
+        Map<String, Object> result = service.applyOrganize(new AiApplyRequest("b1", plan, null), 1L);
+
+        assertThat(result.get("relations")).isEqualTo(1);
+        // 1 框 + 1 标题 + 3 段绕障连线 + 1 箭头 + 1 关系标签
+        assertThat(result.get("annotations")).isEqualTo(7);
+        ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(whiteboardMapper).updateContent(eq("b1"), captor.capture());
+        List<Map<String, Object>> all = CanvasContextExtractor.objects(captor.getValue());
+        List<Map<String, Object>> lines = all.stream()
+                .filter(o -> String.valueOf(o.get("id")).startsWith("ai-org-line-")).toList();
+        assertThat(lines).hasSize(3);
+        // 中间水平段在对象上方：障碍顶 152 - 16 = 136，起点 198 → 终点 330（宽 132）
+        assertThat(lines.stream().anyMatch(l -> CanvasContextExtractor.num(l.get("top")) == 136.0
+                && CanvasContextExtractor.num(l.get("width")) == 132.0
+                && CanvasContextExtractor.num(l.get("height")) == 0.0)).isTrue();
+        Map<String, Object> relLabel = all.stream()
+                .filter(o -> String.valueOf(o.get("id")).startsWith("ai-org-rel-label-")).findFirst().orElseThrow();
+        assertThat(relLabel.get("text")).isEqualTo("关系");
+        // 标签避开对象：放在线段上方（top < 136）
+        assertThat(CanvasContextExtractor.num(relLabel.get("top"))).isLessThan(136.0);
     }
 
     @Test

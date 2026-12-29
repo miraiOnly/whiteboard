@@ -91,12 +91,13 @@ AI 模块是后端独立的 `com.mirai.whiteboard.ai` 包，前端通过 `AIPane
 3. **组内网格重排**：每组内对象按原阅读顺序（top→left）排序，按对象宽高（缺失时：文本按字数×字号估算，其他兜底 60×24）自适应列数（最多 3 列、组宽约 ≤600），按列宽/行高紧凑排布，对象在单元格内居中
 4. **分组可视化**：每组生成分组框（浅色圆角矩形，`selectable:false`，置于最底层）与分组标题（i-text，`ai-org-label-*`）
 5. **逻辑关系连线**：每条 relation 生成
-   - 连线（`ai-org-line-*`，蓝色 2.5px，**从对象边缘到对象边缘**，不再穿过对象中心）
-   - 箭头（`ai-org-arrow-*`，三角形随连线方向旋转）
-   - 关系标签（`ai-org-rel-label-*`，取 label 文本）
-6. **组间自动避让**：以 AI 的 target 为起点，若分组框与已放置分组重叠，则下移（底部放不下时换到右侧列），尽量不超出 1200×800 画布
-7. 保存到 MySQL，并通过 WebSocket 广播 `state reload`，所有客户端重新拉取画布
-8. 返回 `{moved, groups, relations, annotations, note}`（annotations 为本次生成的标注对象总数）
+   - 连线（`ai-org-line-*`，蓝色 2.5px，**从对象边缘到对象边缘**）；若直线会穿过其他对象，则自动改走对象上方/下方的折线（一条关系可能拆成多段 `ai-org-line-*`）
+   - 箭头（`ai-org-arrow-*`，三角形沿最后一段方向旋转，尖端落在目标对象边缘）
+   - 关系标签（`ai-org-rel-label-*`，白色半透明底；沿连线寻找不压住任何对象/分组标题的空白位置）
+6. **层次**：分组框（最底）→ 关系连线/箭头 → 原始对象 → 分组标题/关系标签（最上），避免线压在文字上
+7. **组间自动避让**：以 AI 的 target 为起点，若分组框与已放置分组重叠，则下移（底部放不下时换到右侧列），尽量不超出 1200×800 画布
+8. 保存到 MySQL，并通过 WebSocket 广播 `state reload`，所有客户端重新拉取画布
+9. 返回 `{moved, groups, relations, annotations, note}`（annotations 为本次生成的标注对象总数）
 
 ## 4. 安全与稳健性
 
@@ -122,9 +123,10 @@ AI 模块是后端独立的 `com.mirai.whiteboard.ai` 包，前端通过 `AIPane
 
 开发机最初没有 API Key；随后用户配置了真实 DeepSeek Key（`application-local.properties` 中的 `ai.api-key`，该文件被 gitignore），重启后端后完成验证：
 
-- 后端 `scripts/ai-smoke-test.mjs` **11 项全部通过**：status=configured（deepseek-chat）、总结、结合白板问答、思维导图 24 节点、内容生成 12 对象、整理预览（含关系数组）→ 应用（moved=4、3 组、3 条关系、15 个标注）；
+- 后端 `scripts/ai-smoke-test.mjs` **11 项全部通过**：status=configured（deepseek-chat）、总结、结合白板问答、思维导图 24 节点、内容生成 12 对象、整理预览（含关系数组）→ 应用（moved=4、3 组、4 条关系、18 个标注；分组/关系数随模型每次输出略有不同）；
 - 浏览器 AI 面板真实总结（标题“真实 AI 面板验证”，6 条要点）与问答（准确概括白板三条内容）通过，截图 `docs/screenshots/09-ai-real-deepseek.png`；
-- 真实整理升级验证（8 条文本 → 4 个分组「项目目标/核心需求/待办事项/风险项」+ 6 条逻辑关系）：应用后原 8 个对象网格重排、生成 4 个分组框与标题、6 条带箭头连线与标签（共 26 个标注），截图 `docs/screenshots/10-ai-organize-real.png`。
+- 真实整理升级验证（8 条文本 → 4 个分组「项目目标/核心需求/待办事项/风险项」+ 6 条逻辑关系）：应用后原 8 个对象网格重排、生成 4 个分组框与标题、6 条带箭头连线与标签（共 26 个标注），截图 `docs/screenshots/10-ai-organize-real.png`；
+- 真实整理“线不穿字”验证（编程语言白板 7 条文本 → 2 组 + 5 条关系）：连线绕到对象上方/下方折线、标签白底避让对象与标题、层次正确，截图 `docs/screenshots/11-ai-organize-labels.png`。
 
 更换提供商或模型后可重新运行：
 
@@ -144,7 +146,7 @@ node scripts/ai-smoke-test.mjs
 node scripts/mock-llm-server.mjs
 # 后端：AI_API_KEY=mock-test-key AI_BASE_URL=http://127.0.0.1:8099
 node scripts/ai-smoke-test.mjs            # 11 项通过
-cd frontend && npm run test:e2e:ai        # AI 面板 E2E 20 项通过
+cd frontend && npm run test:e2e:ai        # AI 面板 E2E 21 项通过
 ```
 
 验证内容：
@@ -161,7 +163,7 @@ cd frontend && npm run test:e2e:ai        # AI 面板 E2E 20 项通过
 ## 7. 代价与限制
 
 - 每次调用模型耗时数秒到数十秒；前端按钮有 loading 状态
-- 整理为自动网格布局（按阅读顺序），不做语义排版（如流程从左到右）；连线是直线，不做曲线/绕障，密集时可能穿过其他对象
+- 整理为自动网格布局（按阅读顺序），不做语义排版（如流程从左到右）；连线会绕障（越过对象上下方折线），但图形非常密集时仍可能存在交叉或标签贴近
 - 旧标注（分组框/标题/连线）由 id 前缀 `ai-org-` 标识，再次整理会被替换；用户可像普通对象一样删除/移动标题与连线（分组框不可交互）
 - 模型可能给出语义不合理的分组或关系，需用户预览确认
 - 未实现多轮会话记忆持久化（历史由前端每次携带最近 8 条）

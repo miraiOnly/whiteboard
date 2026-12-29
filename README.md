@@ -230,7 +230,7 @@ node scripts/mock-llm-server.mjs
 AI_API_KEY=mock-test-key AI_BASE_URL=http://127.0.0.1:8099 <启动后端>
 # 终端 3：验证
 node scripts/ai-smoke-test.mjs            # 后端 AI 接口全链路（11 项）
-cd frontend && npm run test:e2e:ai        # AI 面板浏览器 E2E（20 项）
+cd frontend && npm run test:e2e:ai        # AI 面板浏览器 E2E（21 项）
 ```
 
 已实测通过：总结展示、结合白板问答、思维导图渲染 6 节点+5 连线、流程图生成 4 个对象、整理预览 2 组（含 2 条逻辑关系）→ 确认应用后原 18 个对象按网格重排、新增 2 个分组框/2 个标题/2 条带箭头连线与标签（共 28 个对象），无丢失。
@@ -241,14 +241,14 @@ cd frontend && npm run test:e2e:ai        # AI 面板浏览器 E2E（20 项）
 
 | 测试 | 数量 | 命令 | 结果 |
 |---|---|---|---|
-| 后端 JUnit（认证/白板/权限/协作/AI 校验 + 真实 WebSocket 传输层） | 54 | `cd backend && mvnw test`（需设置 `DB_PASSWORD`） | ✅ 全部通过 |
+| 后端 JUnit（认证/白板/权限/协作/AI 校验 + 真实 WebSocket 传输层） | 55 | `cd backend && mvnw test`（需设置 `DB_PASSWORD`） | ✅ 全部通过 |
 | API 冒烟（注册登录/CRUD/越权/分享/旧接口兼容） | 52 | `node scripts/api-smoke-test.mjs` | ✅ 全部通过 |
 | WebSocket 协作（房间/广播/去重/权限/隔离/重放） | 23 | `node scripts/ws-collab-test.mjs` | ✅ 全部通过 |
 | 浏览器 E2E（注册→绘图→保存→分享→双端协作→断线重连→远端光标→AI 面板） | 31 | `cd frontend && npm run test:e2e`（需后端 + dev server） | ✅ 全部通过 |
 | 分享权限 E2E（editor 分享链接编辑 / viewer 成员只读 / 非成员拒绝） | 13 | `cd frontend && npm run test:e2e:share`（需后端 + dev server） | ✅ 全部通过 |
 | AI 真实模型验证（**DeepSeek deepseek-chat**，2026-12-29） | 11 项接口 + 浏览器面板总结/问答/整理 | `node scripts/ai-smoke-test.mjs` | ✅ 全部通过 |
 | AI 全链路集成（**Mock 提供方**，非真实模型） | 11 | `node scripts/ai-smoke-test.mjs` | ✅ 全部通过 |
-| AI 面板 E2E（**Mock 提供方**） | 20 | `cd frontend && npm run test:e2e:ai` | ✅ 全部通过 |
+| AI 面板 E2E（**Mock 提供方**） | 21 | `cd frontend && npm run test:e2e:ai` | ✅ 全部通过 |
 | 前端生产构建 | — | `cd frontend && npm run build` | ✅ 通过 |
 
 测试细节与记录见 [docs/TESTING.md](docs/TESTING.md)。
@@ -294,13 +294,17 @@ docker compose up -d --build
 |---|
 | ![AI 智能整理](docs/screenshots/10-ai-organize-real.png) |
 
+| AI 智能整理（优化后）：连线绕障、标签避让、线不压字 |
+|---|
+| ![AI 智能整理优化](docs/screenshots/11-ai-organize-labels.png) |
+
 ## 已知问题与后续优化
 
 1. **AI 真实调用已验证**：真实 DeepSeek API（`deepseek-chat`）验证通过；部署时仍需配置你自己的 `AI_API_KEY`（成本与额度由你的模型账号决定）。AI 问答回复按纯文本展示，Markdown 标记（如 `**加粗**`）不会渲染为样式。
 2. **Docker 未在本机实际构建**：Docker 未安装；文件已按标准结构编写，需在安装 Docker 的环境执行 `docker compose up -d --build` 验证。
 3. **公网部署未执行**：需要云服务器 + 域名；步骤见 [docs/DEPLOY.md](docs/DEPLOY.md)。
 4. 协作冲突策略为「对象级最后写入生效」，未引入 CRDT/OT；同一对象并发编辑以最后到达的 `object:modified` 为准（适合本项目规模）。
-5. AI 整理会生成可删除的标注对象（分组框、标题、关系连线/箭头/标签，id 前缀 `ai-org-`），再次整理会自动替换旧标注，且这些标注不会进入下一次 AI 上下文；连线为直线（不做曲线/绕障），密集时可能穿过其他对象。
+5. AI 整理会生成可删除的标注对象（分组框、标题、关系连线/箭头/标签，id 前缀 `ai-org-`），再次整理会自动替换旧标注，且这些标注不会进入下一次 AI 上下文；连线会尽量绕开其他对象（直线被挡时走上方/下方折线），标签带底色并自动避让对象与分组标题，但图形非常密集时仍可能有少量交叉或标签贴近。
 6. 便签（Fabric Group）内的文本不支持双击就地编辑（可拖动/删除/重建）。
 7. 撤销/重做仅针对本端历史；远端事件不进入本地撤销栈，撤销后会以全量覆盖方式同步给其他人。
 8. 图片上传/贴图未实现（原项目也无此功能）。

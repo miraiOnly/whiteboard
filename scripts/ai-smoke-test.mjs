@@ -118,8 +118,10 @@ async function main() {
     check('生成分组框与分组标题', groups.every((g) => annot.some((o) => String(o.id).startsWith('ai-org-frame-'))
         && annot.some((o) => String(o.id).startsWith('ai-org-label-') && o.text === g.name)),
       `annotations=${annot.length}`)
-    check('关系连线数量与方案一致', annot.filter((o) => String(o.id).startsWith('ai-org-line-')).length === (applyData.relations || 0),
-      `lines=${annot.filter((o) => String(o.id).startsWith('ai-org-line-')).length}, relations=${applyData.relations}`)
+    const lineCount = annot.filter((o) => String(o.id).startsWith('ai-org-line-')).length
+    const arrowCount = annot.filter((o) => String(o.id).startsWith('ai-org-arrow-')).length
+    check('每条关系生成 1 个箭头，连线至少 1 段（可绕障拆分）', arrowCount === (applyData.relations || 0) && lineCount >= arrowCount,
+      `lines=${lineCount}, arrows=${arrowCount}, relations=${applyData.relations}`)
   }
 
   await api(`/boards/${boardId}`, { method: 'DELETE', token })
