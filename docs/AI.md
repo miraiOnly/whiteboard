@@ -74,21 +74,29 @@ AI 模块是后端独立的 `com.mirai.whiteboard.ai` 包，前端通过 `AIPane
 
 **预览** `POST /api/ai/organize`（只读，不修改白板）
 
-- 模型输入：紧凑对象清单（id/type/text/left/top）
-- 模型输出：`{groups:[{name, objectIds[], targetLeft, targetTop}], note}`
+- 模型输入：紧凑对象清单（id/type/text/left/top；自动跳过 `ai-org-` 前缀的旧标注）
+- 模型输出：`{groups:[{name, objectIds[], targetLeft, targetTop}], relations:[{fromId, toId, label}], note}`
 - 校验：
   - `objectIds` 只能引用白板真实存在的对象（`id` 或 `idx-<下标>` 兜底），不存在的被过滤
   - 同一对象不能出现在多个分组（先到先得）
-  - 目标坐标裁剪到 `left∈[40,1400]`、`top∈[40,800]`；最多 12 组
-  - 无有效分组 → `502`（模型输出无效）
-- 前端展示分组名、对象文本预览、目标位置，**用户确认前不改动画布**
+  - `relations`：两端必须是真实对象、不能自连、按 from→to 去重、最多 20 条；label 可为空
+  - 目标坐标裁剪到 `left∈[40,1400]`、`top∈[40,800]`（作为摆放起点提示）；最多 12 组
+  - 无有效分组 → `502`（模型输出无效）；无关系时 `relations` 为空数组，不报错
+- 前端展示分组名、对象文本预览、目标位置、**逻辑关系清单（A → B（标签））**，**用户确认前不改动画布**
 
 **应用** `POST /api/ai/organize/apply`（需要 editor 权限）
 
-- 服务端再次用当前数据库中的画布校验方案（防止客户端篡改 id/坐标）
-- 目标语义：`targetLeft/targetTop` 是**该组包围盒的新左上角坐标**（与提示词要求一致）。服务端按对象 `left/top/width/height/scale/origin`（忽略旋转）估算组包围盒，计算位移后整体平移组内对象，保留组内相对布局，避免把对象移到画布外（负坐标）
-- 保存到 MySQL，并通过 WebSocket 广播 `state reload`，所有客户端重新拉取画布
-- 返回 `{moved, groups, note}`
+1. 服务端再次用数据库中的当前画布校验方案（防止客户端篡改 id/坐标）
+2. **移除上一次 AI 整理生成的标注**（id 前缀 `ai-org-`），避免重复叠加
+3. **组内网格重排**：每组内对象按原阅读顺序（top→left）排序，按对象宽高（缺失时：文本按字数×字号估算，其他兜底 60×24）自适应列数（最多 3 列、组宽约 ≤600），按列宽/行高紧凑排布，对象在单元格内居中
+4. **分组可视化**：每组生成分组框（浅色圆角矩形，`selectable:false`，置于最底层）与分组标题（i-text，`ai-org-label-*`）
+5. **逻辑关系连线**：每条 relation 生成
+   - 连线（`ai-org-line-*`，蓝色 2.5px，**从对象边缘到对象边缘**，不再穿过对象中心）
+   - 箭头（`ai-org-arrow-*`，三角形随连线方向旋转）
+   - 关系标签（`ai-org-rel-label-*`，取 label 文本）
+6. **组间自动避让**：以 AI 的 target 为起点，若分组框与已放置分组重叠，则下移（底部放不下时换到右侧列），尽量不超出 1200×800 画布
+7. 保存到 MySQL，并通过 WebSocket 广播 `state reload`，所有客户端重新拉取画布
+8. 返回 `{moved, groups, relations, annotations, note}`（annotations 为本次生成的标注对象总数）
 
 ## 4. 安全与稳健性
 
@@ -114,8 +122,9 @@ AI 模块是后端独立的 `com.mirai.whiteboard.ai` 包，前端通过 `AIPane
 
 开发机最初没有 API Key；随后用户配置了真实 DeepSeek Key（`application-local.properties` 中的 `ai.api-key`，该文件被 gitignore），重启后端后完成验证：
 
-- 后端 `scripts/ai-smoke-test.mjs` **8 项全部通过**：status=configured（deepseek-chat）、总结、结合白板问答、思维导图 23 节点、内容生成 12 对象、整理 3 组预览→应用 moved=4；
-- 浏览器 AI 面板真实总结（标题“真实 AI 面板验证”，6 条要点）与问答（准确概括白板三条内容）通过，截图 `docs/screenshots/09-ai-real-deepseek.png`。
+- 后端 `scripts/ai-smoke-test.mjs` **11 项全部通过**：status=configured（deepseek-chat）、总结、结合白板问答、思维导图 24 节点、内容生成 12 对象、整理预览（含关系数组）→ 应用（moved=4、3 组、3 条关系、15 个标注）；
+- 浏览器 AI 面板真实总结（标题“真实 AI 面板验证”，6 条要点）与问答（准确概括白板三条内容）通过，截图 `docs/screenshots/09-ai-real-deepseek.png`；
+- 真实整理升级验证（8 条文本 → 4 个分组「项目目标/核心需求/待办事项/风险项」+ 6 条逻辑关系）：应用后原 8 个对象网格重排、生成 4 个分组框与标题、6 条带箭头连线与标签（共 26 个标注），截图 `docs/screenshots/10-ai-organize-real.png`。
 
 更换提供商或模型后可重新运行：
 
@@ -134,14 +143,14 @@ node scripts/ai-smoke-test.mjs
 ```bash
 node scripts/mock-llm-server.mjs
 # 后端：AI_API_KEY=mock-test-key AI_BASE_URL=http://127.0.0.1:8099
-node scripts/ai-smoke-test.mjs            # 8 项通过
-cd frontend && npm run test:e2e:ai        # AI 面板 E2E 16 项通过
+node scripts/ai-smoke-test.mjs            # 11 项通过
+cd frontend && npm run test:e2e:ai        # AI 面板 E2E 20 项通过
 ```
 
 验证内容：
 - 后端：配置读取、`Authorization: Bearer` 透传（Mock 校验 Key）、OpenAI 响应解析、结构化输出校验；
-- 前端：总结展示、问答回复、思维导图渲染（6 节点 + 5 连线）、流程图生成（4 个对象）、整理预览（2 组，不改画布）→ 确认应用（18 个对象全部移动、无丢失、页面重新同步）；
-- Mock 默认按系统提示词识别请求类型，整理方案从请求中的对象清单提取真实 id 返回。
+- 前端：总结展示、问答回复、思维导图渲染（6 节点 + 5 连线）、流程图生成（4 个对象）、整理预览（2 组 + 2 条关系，不改画布）→ 确认应用（原 18 个对象网格重排、生成 2 个分组框/2 个标题/2 条连线+箭头+标签 = 10 个标注，共 28 个对象，无丢失，画布重新同步）；
+- Mock 默认按系统提示词识别请求类型，整理方案从请求中的对象清单提取真实 id 返回，并返回 2 条关系用于验证连线。
 
 ### 6.3 自动化单元/集成测试（不依赖真实 Key）
 
@@ -152,7 +161,8 @@ cd frontend && npm run test:e2e:ai        # AI 面板 E2E 16 项通过
 ## 7. 代价与限制
 
 - 每次调用模型耗时数秒到数十秒；前端按钮有 loading 状态
-- 整理只做分组平移，不去重、不自动避让重叠
-- 模型可能给出语义不合理的分组，需用户预览确认
+- 整理为自动网格布局（按阅读顺序），不做语义排版（如流程从左到右）；连线是直线，不做曲线/绕障，密集时可能穿过其他对象
+- 旧标注（分组框/标题/连线）由 id 前缀 `ai-org-` 标识，再次整理会被替换；用户可像普通对象一样删除/移动标题与连线（分组框不可交互）
+- 模型可能给出语义不合理的分组或关系，需用户预览确认
 - 未实现多轮会话记忆持久化（历史由前端每次携带最近 8 条）
 - AI 问答回复按纯文本展示，Markdown 标记（如 `**加粗**`、`- 列表`）不会渲染为富文本样式

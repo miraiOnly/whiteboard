@@ -16,8 +16,19 @@ public class CanvasContextExtractor {
 
     public static final int MAX_TEXT_CHARS = 6000;
     public static final int MAX_OBJECTS = 150;
+    /** AI 整理自动生成的标注对象（分组框/标题/连线）id 前缀 */
+    public static final String ANNOTATION_PREFIX = "ai-org-";
 
     public record CanvasContext(String text, int objectCount, Map<String, Integer> typeCounts) {
+    }
+
+    /** 是否为 AI 整理生成的辅助标注对象 */
+    public static boolean isAnnotation(Map<?, ?> obj) {
+        if (obj == null) {
+            return false;
+        }
+        Object id = obj.get("id");
+        return id instanceof String s && s.startsWith(ANNOTATION_PREFIX);
     }
 
     @SuppressWarnings("unchecked")
@@ -26,8 +37,13 @@ public class CanvasContextExtractor {
         Map<String, Integer> counts = new LinkedHashMap<>();
         StringBuilder sb = new StringBuilder();
         int count = 0;
+        int realCount = 0;
         for (int i = 0; i < objects.size() && count < MAX_OBJECTS; i++) {
             Map<String, Object> obj = objects.get(i);
+            if (isAnnotation(obj)) {
+                continue;
+            }
+            realCount++;
             String type = str(obj.get("type"));
             if (type == null) {
                 type = "unknown";
@@ -43,7 +59,7 @@ public class CanvasContextExtractor {
                 count++;
             }
         }
-        return new CanvasContext(sb.toString(), objects.size(), counts);
+        return new CanvasContext(sb.toString(), realCount, counts);
     }
 
     /**
@@ -54,6 +70,9 @@ public class CanvasContextExtractor {
         List<Map<String, Object>> result = new ArrayList<>();
         for (int i = 0; i < objects.size() && result.size() < max; i++) {
             Map<String, Object> obj = objects.get(i);
+            if (isAnnotation(obj)) {
+                continue;
+            }
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("id", idOf(obj, i));
             item.put("type", str(obj.get("type")));
@@ -78,6 +97,9 @@ public class CanvasContextExtractor {
         List<Map<String, Object>> objects = objects(content);
         for (int i = 0; i < objects.size(); i++) {
             Map<String, Object> obj = objects.get(i);
+            if (isAnnotation(obj)) {
+                continue;
+            }
             if (id.equals(idOf(obj, i))) {
                 return obj;
             }

@@ -304,7 +304,8 @@ const saveNow = async () => {
 const ensureSaved = async () => {
   if (!canEdit.value) return
   clearTimeout(autosaveTimer)
-  if (saveState.value !== 'saved') await saveNow()
+  // AI 调用前总是保存一次：确保 fabric 计算出的宽高等最新状态落库（例如导入的旧内容）
+  await saveNow()
 }
 
 // ---------------- 协作 ----------------

@@ -146,12 +146,25 @@ Base URL：`http://<host>:8080`（开发环境前端通过 `/api` 代理访问�
 整理方案响应：
 
 ```json
-{ "groups": [ { "name": "学习", "objectIds": ["o1", "o2"], "targetLeft": 80, "targetTop": 80 } ], "note": "按主题分组", "boardId": "uuid" }
+{
+  "groups": [ { "name": "学习", "objectIds": ["o1", "o2"], "targetLeft": 80, "targetTop": 80 } ],
+  "relations": [ { "fromId": "o1", "toId": "o2", "label": "包含" } ],
+  "note": "按主题分组",
+  "boardId": "uuid"
+}
 ```
 
-> `targetLeft/targetTop` 表示该分组**包围盒的左上角目标位置**（服务端按对象位置与尺寸估算包围盒后整体平移，组内相对布局不变）。
+> - `groups[].targetLeft/targetTop` 是 AI 给出的**摆放起点提示**；应用时服务端会把组内对象按网格重排（自适应列数、列宽/行高布局），生成分组框与分组标题，并自动避让与已放置分组的重叠（必要时下移或换列）。
+> - `relations` 是对象间逻辑关系（可为空数组，最多 20 条）；应用时为每条关系生成「连线 + 箭头 + 关系标签」。
+> - 生成的标注对象 id 均以 `ai-org-` 开头（`ai-org-frame-*`、`ai-org-label-*`、`ai-org-line-*`、`ai-org-arrow-*`、`ai-org-rel-label-*`），再次应用会自动替换旧标注；这些标注不会进入下一次 AI 上下文。
 
-整理应用响应：`{ "moved": 2, "groups": 1, "note": "按主题分组" }`；应用后服务端会通过 WebSocket 广播 `{"type":"state","action":"reload"}`，客户端重新拉取画布。
+整理应用响应：
+
+```json
+{ "moved": 2, "groups": 1, "relations": 1, "annotations": 5, "note": "按主题分组" }
+```
+
+`moved` 原对象移动数、`groups` 分组数、`relations` 生成的连线数、`annotations` 生成的标注对象总数（分组框 + 标题 + 连线 + 箭头 + 关系标签）。应用后服务端会通过 WebSocket 广播 `{"type":"state","action":"reload"}`，客户端重新拉取画布。
 
 ## 5. 兼容旧接口
 

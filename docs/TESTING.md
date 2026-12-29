@@ -6,15 +6,15 @@
 
 | 测试集 | 数量 | 结果 | 命令 |
 |---|---|---|---|
-| 后端 JUnit（MockMvc 集成 + 单元 + 真实 WebSocket 传输层） | 52 | ✅ 全部通过 | `cd backend && mvnw test`（需 `DB_PASSWORD` 环境变量） |
+| 后端 JUnit（MockMvc 集成 + 单元 + 真实 WebSocket 传输层） | 54 | ✅ 全部通过 | `cd backend && mvnw test`（需 `DB_PASSWORD` 环境变量） |
 | REST API 冒烟 | 52 | ✅ 全部通过 | `node scripts/api-smoke-test.mjs` |
 | WebSocket 协作协议 | 23 | ✅ 全部通过 | `node scripts/ws-collab-test.mjs` |
 | 浏览器 E2E（真实 Edge，含断线重连/远端光标） | 31 | ✅ 全部通过 | `cd frontend && npm run test:e2e` |
 | 分享权限 E2E（editor 链接 / viewer 成员 / 非成员） | 13 | ✅ 全部通过 | `cd frontend && npm run test:e2e:share` |
 | 前端生产构建 | — | ✅ 成功（vite build） | `cd frontend && npm run build` |
 | AI 全链路集成（**Mock 提供方**，非真实模型） | 8 | ✅ 全部通过 | `node scripts/ai-smoke-test.mjs`（后端指向 Mock 服务） |
-| AI 面板 E2E（**Mock 提供方**） | 16 | ✅ 全部通过 | `cd frontend && npm run test:e2e:ai` |
-| AI 真实模型（**DeepSeek deepseek-chat**，2026-12-29） | 8 项接口 + 浏览器面板总结/问答 | ✅ 全部通过 | `node scripts/ai-smoke-test.mjs` + 手动/Playwright 面板验证 |
+| AI 面板 E2E（**Mock 提供方**） | 20 | ✅ 全部通过 | `cd frontend && npm run test:e2e:ai` |
+| AI 真实模型（**DeepSeek deepseek-chat**，2026-12-29） | 11 项接口 + 浏览器面板总结/问答/整理 | ✅ 全部通过 | `node scripts/ai-smoke-test.mjs` + 手动/Playwright 面板验证 |
 | Docker Compose 构建/运行 | — | ⏳ 本机无 Docker，未执行 | `docker compose up -d --build` |
 
 > 后端 JUnit 测试使用独立测试库 `whiteboard_test`（`application-test.properties` 自动创建与建表），不污染开发库。
@@ -29,7 +29,7 @@
 | `BoardApiTest` | 5 | 白板 CRUD；中文标题与内容；Fabric 对象字段与 id 持久化；越权访问 404/403；viewer/editor/owner 权限矩阵；成员增删改；分享角色/有效期/撤销/过期；匿名通过 editor 分享链接写；历史无主白板认领；旧接口兼容 |
 | `CollaborationServiceTest` | 8 | 加入房间与成员列表；广播跳过发送者并回 ack；eventId 去重；viewer 403；匿名只读；非法事件类型/未加入 400；房间隔离；离开通知；保存清空 pendingOps 与补发；光标广播；删除白板关闭会话 |
 | `PermissionServiceTest` | 7 | 成员角色优先、分享角色、匿名永不为写、撤销/过期/跨白板链接忽略、viewer 写入被拒、无权限 404、白板不存在 404 |
-| `AiServiceTest` | 11 | 总结解析/非 JSON 报错、问答上下文与历史裁剪、导图父节点/自环/重复 id 修复、生成内容类型过滤与坐标裁剪、整理方案 id 过滤与去重、应用移动坐标、**整理按包围盒左上角对齐（含 origin/尺寸）**、空方案 400、空白板总结 |
+| `AiServiceTest` | 13 | 总结解析/非 JSON 报错、问答上下文与历史裁剪、导图父节点/自环/重复 id 修复、生成内容类型过滤与坐标裁剪、整理方案 id 过滤与去重与**关系校验**、**整理网格布局（自适应列数/列宽行高/origin/尺寸）**、**分组框+标题+连线/箭头/标签生成与位置**、**关系连线裁到对象边缘**、**组间重叠自动避让**、**再次整理替换旧标注**、空方案 400、空白板总结 |
 | `AiClientTest` | 3 | 模拟 `/chat/completions`：Bearer 头与请求体（model/response_format）、429/500 错误映射 502、未配置 503 |
 | `CanvasContextExtractorTest` | 5 | 文本/形状/路径提炼、路径坐标过滤、空输入、兜底 id、截断预算 |
 | `WebSocketIntegrationTest` | 4 | **真实随机端口 + 真实握手**：JWT/匿名/分享链接鉴权、加入房间与成员列表、广播与 ack、eventId 去重、viewer 403、匿名只读、房间隔离、pendingOps 补发与保存后清空、光标、离开通知、ping/pong、非法消息 |
@@ -40,7 +40,7 @@
 
 ```
 Tests run: 3,  Failures: 0 -- AiClientTest
-Tests run: 11, Failures: 0 -- AiServiceTest
+Tests run: 13, Failures: 0 -- AiServiceTest
 Tests run: 5,  Failures: 0 -- CanvasContextExtractorTest
 Tests run: 2,  Failures: 0 -- AuthApiTest
 Tests run: 5,  Failures: 0 -- BoardApiTest
@@ -49,7 +49,7 @@ Tests run: 7,  Failures: 0 -- PermissionServiceTest
 Tests run: 4,  Failures: 0 -- WebSocketIntegrationTest
 Tests run: 6,  Failures: 0 -- AuthServiceTest
 Tests run: 1,  Failures: 0 -- WhiteboardBackendApplicationTests
-Tests run: 52, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 54, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
@@ -119,20 +119,21 @@ BUILD SUCCESS
 
 用户在本地 `application-local.properties` 配置了真实 `ai.api-key`（DeepSeek，`ai.base-url=https://api.deepseek.com`，`ai.model=deepseek-chat`；该文件被 gitignore，未进入仓库）。后端重启后验证：
 
-**后端接口（`node scripts/ai-smoke-test.mjs`，8 项全部通过）**
+**后端接口（`node scripts/ai-smoke-test.mjs`，11 项全部通过）**
 - `/ai/status` → `configured=true, model=deepseek-chat, baseUrl=https://api.deepseek.com`
 - 总结：返回主题/要点/结论/待办（基于 4 个文本对象）
 - 结合白板问答：回答准确还原白板中的目标、待办与风险
-- 思维导图：返回 23 个合法节点（无重复 id、父节点存在、无环）
+- 思维导图：返回 24 个合法节点（无重复 id、父节点存在、无环）
 - 内容生成（flow）：返回 12 个对象
-- 整理：3 组预览 → 应用 moved=4，对象仍全部存在
+- 整理（升级后）：预览 3 组 + 3 条关系 → 应用 moved=4、annotations=15、relations=3；原对象全部保留；生成分组框/标题（标题文本与组名一致）；连线数量与方案一致
 
 **浏览器 AI 面板（Edge headless 真实操作，真实模型）**
 - 面板无“未配置”提示
 - 点击“总结当前白板” → 展示标题“真实 AI 面板验证”、6 条要点
 - “问答”发送“这个白板讲了什么？” → 回复准确概括白板三条内容（真实模型输出）
+- 整理（真实 8 条文本）：预览 4 个分组（项目目标/核心需求/待办事项/风险项）+ 6 条逻辑关系 → 确认应用后原对象网格重排、生成 4 个分组框与标题、6 条带箭头连线与标签（共 26 个标注、34 个对象）
 
-截图：`docs/screenshots/09-ai-real-deepseek.png`。
+截图：`docs/screenshots/09-ai-real-deepseek.png`、`docs/screenshots/10-ai-organize-real.png`。
 
 > 说明：本次调用产生少量 DeepSeek API 用量。AI 问答回复按纯文本展示（Markdown 标记不渲染）；Mock 全链路验证（见 5-3）仍保留，用于无 Key 环境回归。
 
@@ -148,7 +149,7 @@ node scripts/mock-llm-server.mjs                            # 127.0.0.1:8099，�
 AI_API_KEY=mock-test-key AI_BASE_URL=http://127.0.0.1:8099 <启动后端>
 ```
 
-### 后端 AI 接口（8 项，全部通过）
+### 后端 AI 接口（11 项，全部通过）
 
 `node scripts/ai-smoke-test.mjs`：
 
@@ -157,10 +158,10 @@ AI_API_KEY=mock-test-key AI_BASE_URL=http://127.0.0.1:8099 <启动后端>
 - 结合白板问答：返回回复
 - 思维导图：6 个节点，结构合法（唯一 id、父节点存在、无环）
 - 内容生成（flow）：4 个对象
-- 整理：预览 2 组 → 应用 moved=4 → 对象仍全部存在
+- 整理：预览 2 组 + 关系数组 → 应用 moved=4 → 原对象全部保留 → 生成分组框/标题 → 连线数与方案一致
 - 请求头 `Authorization: Bearer mock-test-key` 经 Mock 服务校验通过（验证 Key 正确透传）
 
-### AI 面板浏览器 E2E（16 项，全部通过）
+### AI 面板浏览器 E2E（20 项，全部通过）
 
 `cd frontend && npm run test:e2e:ai`（Edge headless，真实页面操作）：
 
@@ -169,7 +170,8 @@ AI_API_KEY=mock-test-key AI_BASE_URL=http://127.0.0.1:8099 <启动后端>
 - 问答：用户消息 + Mock 回复展示（等待真实回复，排除“思考中”占位）
 - 思维导图：点击生成 → 画布 3→14 个对象（6 节点 + 5 连线），可继续编辑
 - 内容生成（流程图）：画布 14→18 个对象（2 形状 + 1 连线 + 1 便签）
-- 整理：预览 2 组且**不修改画布**；确认应用后 toast 提示；画布重新加载仍 18 个对象；对比应用前后坐标，18 个对象全部发生移动、无丢失
+- 整理预览：2 个分组 + 逻辑关系清单（含“关联”标签）且**不修改画布**；整理前白板已保存 18 个对象
+- 整理应用：toast 提示；画布重新加载为 28 个对象（原 18 + 10 个标注）；原 18 个对象全部移动且全部保留；2 个分组框 + 2 个分组标题；2 条连线 + 2 个箭头；分组框位于内容最底层
 
 截图：`docs/screenshots/08-ai-summary.png`。
 
@@ -189,7 +191,8 @@ AI_API_KEY=mock-test-key AI_BASE_URL=http://127.0.0.1:8099 <启动后端>
 | 已登录非成员通过 editor 分享链接可编辑；viewer 成员只读 | ✅ | 分享权限 E2E（13 项）+ API/WS 测试 |
 | 两个用户实时看到操作；成员在线显示；断线重连 | ✅ | WS 测试（pendingOps 补发）+ 浏览器 E2E（强制断线→自动重连→全量恢复→继续同步）+ WebSocketIntegrationTest |
 | 不同白板消息不串 | ✅ | WS 测试 |
-| AI 总结 / 问答 / 导图 / 内容生成 / 整理预览应用（真实模型） | ✅ | 真实 DeepSeek 验证：后端 8 项 + 浏览器面板总结/问答（见 5-2）；Mock 全链路 8 项 + AI 面板 E2E 16 项 + AiServiceTest/AiClientTest |
+| AI 总结 / 问答 / 导图 / 内容生成 / 整理预览应用（真实模型） | ✅ | 真实 DeepSeek 验证：后端 11 项 + 浏览器面板总结/问答/整理（见 5-2）；Mock 全链路 11 项 + AI 面板 E2E 20 项 + AiServiceTest/AiClientTest |
+| AI 整理体现结构：组内网格重排 + 分组框/标题 + 关系连线/箭头/标签 + 组间避让 + 预览确认 | ✅ | 真实 DeepSeek：4 组/6 关系/26 标注（截图 10）；Mock E2E：2 组/2 关系/10 标注，原 18 对象全部保留；AiServiceTest 覆盖布局、关系、避让、替换旧标注 |
 | AI 调用失败系统不崩溃、未配置有明确提示 | ✅ | E2E（未配置提示）+ AiClientTest（429/500/未配置） |
 | 模型输出结构校验（id/坐标/成环） | ✅ | AiServiceTest |
 | API Key 不出现在前端/仓库/日志 | ✅ | 配置走环境变量；仓库扫描无 Key；前端无 Key；status 不返回 Key；日志不打印 Key |
@@ -198,12 +201,12 @@ AI_API_KEY=mock-test-key AI_BASE_URL=http://127.0.0.1:8099 <启动后端>
 | 密码安全 | ✅ | BCrypt；不返回哈希；日志不打印密码/Token |
 | WebSocket 未授权访问 | ✅ | 握手 Token 解析；join 权限校验；viewer/匿名禁写；房间隔离 |
 | 用户上传文件安全 | N/A | 项目不支持文件上传 |
-| Maven 测试通过 | ✅ | 52 项 BUILD SUCCESS |
+| Maven 测试通过 | ✅ | 54 项 BUILD SUCCESS |
 | 前端生产构建通过 | ✅ | vite build 成功 |
 
 ## 7. 已知未验证项（如实记录）
 
-1. ~~AI 真实模型联网调用~~ **已验证**（2026-12-29，DeepSeek `deepseek-chat`）：后端 8 项 + 浏览器面板真实总结/问答通过，见 5-2 节。后续若更换模型提供商，可重新运行 `scripts/ai-smoke-test.mjs` 回归。
+1. ~~AI 真实模型联网调用~~ **已验证**（2026-12-29，DeepSeek `deepseek-chat`）：后端 11 项 + 浏览器面板真实总结/问答/整理通过，见 5-2 节。后续若更换模型提供商，可重新运行 `scripts/ai-smoke-test.mjs` 回归。
 2. **Docker 构建/Compose 运行**：开发机未安装 Docker，未实际执行；已在安装 Docker 的环境需验证 `docker compose up -d --build`。
 3. **公网部署与 HTTPS**：无服务器/域名，未执行。
 4. **多人同时修改同一对象**：采用对象级最后写入生效，未做并发时序专项压测。
@@ -240,8 +243,8 @@ npm run build
 # 6) AI 全链路（Mock 提供方，无 Key 也可跑）
 node ../scripts/mock-llm-server.mjs        # 终端 A：127.0.0.1:8099
 # 终端 B：AI_API_KEY=mock-test-key AI_BASE_URL=http://127.0.0.1:8099 启动后端
-node ../scripts/ai-smoke-test.mjs          # 后端 AI 接口 8 项
-npm run test:e2e:ai                        # AI 面板 E2E 16 项（需 dev server）
+node ../scripts/ai-smoke-test.mjs          # 后端 AI 接口 11 项
+npm run test:e2e:ai                        # AI 面板 E2E 20 项（需 dev server）
 
 # 7) 配置真实 AI_API_KEY 后重启后端，验证 AI 真实调用
 node ../scripts/ai-smoke-test.mjs

@@ -102,14 +102,24 @@ async function main() {
   console.log('\n[5] AI 整理（预览 + 应用）')
   const org = await api('/ai/organize', { method: 'POST', body: { boardId }, token })
   const groups = org.payload?.data?.groups || []
+  const relations = org.payload?.data?.relations || []
   check('整理预览返回分组', org.payload?.code === 0 && groups.length > 0, `groups=${groups.length}`)
+  check('整理预览返回关系数组（可为空）', Array.isArray(relations), `relations=${relations.length}`)
   if (groups.length) {
     const apply = await api('/ai/organize/apply', { method: 'POST', body: { boardId, plan: org.payload.data }, token })
-    check('整理应用成功', apply.payload?.code === 0 && apply.payload?.data?.moved > 0,
-      `moved=${apply.payload?.data?.moved}`)
+    const applyData = apply.payload?.data || {}
+    check('整理应用成功', apply.payload?.code === 0 && applyData.moved > 0,
+      `moved=${applyData.moved}, annotations=${applyData.annotations}, relations=${applyData.relations}`)
     const after = await api(`/boards/${boardId}`, { token })
     const afterObjs = after.payload?.data?.content?.objects || []
-    check('整理后对象仍全部存在', afterObjs.length === 4, `objects=${afterObjs.length}`)
+    const realAfter = afterObjs.filter((o) => !String(o.id || '').startsWith('ai-org-'))
+    const annot = afterObjs.filter((o) => String(o.id || '').startsWith('ai-org-'))
+    check('整理后原对象全部保留', realAfter.length === 4, `objects=${realAfter.length}`)
+    check('生成分组框与分组标题', groups.every((g) => annot.some((o) => String(o.id).startsWith('ai-org-frame-'))
+        && annot.some((o) => String(o.id).startsWith('ai-org-label-') && o.text === g.name)),
+      `annotations=${annot.length}`)
+    check('关系连线数量与方案一致', annot.filter((o) => String(o.id).startsWith('ai-org-line-')).length === (applyData.relations || 0),
+      `lines=${annot.filter((o) => String(o.id).startsWith('ai-org-line-')).length}, relations=${applyData.relations}`)
   }
 
   await api(`/boards/${boardId}`, { method: 'DELETE', token })

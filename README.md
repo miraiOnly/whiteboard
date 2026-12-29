@@ -47,7 +47,7 @@
 - 结合白板上下文的 AI 问答
 - 思维导图生成：AI 返回 {节点, 父子关系} → 前端绘制可编辑节点与连线
 - 内容生成：便签 / 流程图 / 学习计划 / 知识点结构（全部为可编辑 Fabric 对象）
-- 智能整理：先返回结构化方案（分组 + 目标位置）→ 前端预览 → 用户确认后应用
+- 智能整理：AI 按主题分组并识别对象间逻辑关系 → 预览分组与关系清单 → 确认后**组内网格重排、生成分组框与标题、按关系绘制带标签的箭头连线**；再次整理自动替换旧标注，分组框自动避让重叠
 - 安全：API Key 只放后端环境变量；画布内容先经过结构化提炼再发送（不传坐标/路径细节）；模型返回 JSON 严格校验（对象 id、坐标范围、节点成环等）；按用户限流
 - 未配置 Key 时接口返回明确错误（不会伪造成功）
 
@@ -219,7 +219,7 @@ node scripts/ai-smoke-test.mjs
 
 脚本会依次验证：AI 总结 → 结合白板问答 → 思维导图 → 内容生成 → 整理预览并应用，并打印结果。
 
-> 说明：开发机最初没有模型 API Key，因此先用 Mock 提供方验证了完整链路；**随后已配置真实 DeepSeek API（`deepseek-chat`）完成验证**：后端 AI 接口 8 项全部通过（总结、结合白板问答、23 节点思维导图、12 对象流程图、整理预览→应用），浏览器 AI 面板的真实总结与问答也已通过（见 `docs/screenshots/09-ai-real-deepseek.png` 与 `docs/TESTING.md` 5-2 节）。本地 Key 只写在被 gitignore 的 `application-local.properties` 中，未进入仓库。
+> 说明：开发机最初没有模型 API Key，因此先用 Mock 提供方验证了完整链路；**随后已配置真实 DeepSeek API（`deepseek-chat`）完成验证**：后端 AI 接口 11 项全部通过（总结、结合白板问答、24 节点思维导图、12 对象流程图、整理预览→应用：4 分组/6 条关系、网格重排、26 个分组与连线标注），浏览器 AI 面板的真实总结、问答与整理也已通过（见 `docs/screenshots/09-ai-real-deepseek.png`、`docs/screenshots/10-ai-organize-real.png` 与 `docs/TESTING.md` 5-2 节）。本地 Key 只写在被 gitignore 的 `application-local.properties` 中，未进入仓库。
 
 **无 Key 时的全链路集成验证（Mock 提供方）**：仓库自带一个确定性的 OpenAI 兼容 Mock 服务，用于验证“后端配置 → HTTP 调用 → JSON 解析与校验 → 前端 AI 面板渲染/预览/应用”的完整链路（不代表真实模型效果）：
 
@@ -229,11 +229,11 @@ node scripts/mock-llm-server.mjs
 # 终端 2：后端以 Mock 配置启动
 AI_API_KEY=mock-test-key AI_BASE_URL=http://127.0.0.1:8099 <启动后端>
 # 终端 3：验证
-node scripts/ai-smoke-test.mjs            # 后端 AI 接口全链路（8 项）
-cd frontend && npm run test:e2e:ai        # AI 面板浏览器 E2E（16 项）
+node scripts/ai-smoke-test.mjs            # 后端 AI 接口全链路（11 项）
+cd frontend && npm run test:e2e:ai        # AI 面板浏览器 E2E（20 项）
 ```
 
-已实测通过：总结展示、结合白板问答、思维导图渲染 6 节点+5 连线、流程图生成 4 个对象、整理预览 2 组 → 确认应用后 18 个对象全部移动且无丢失。
+已实测通过：总结展示、结合白板问答、思维导图渲染 6 节点+5 连线、流程图生成 4 个对象、整理预览 2 组（含 2 条逻辑关系）→ 确认应用后原 18 个对象按网格重排、新增 2 个分组框/2 个标题/2 条带箭头连线与标签（共 28 个对象），无丢失。
 
 详细设计见 [docs/AI.md](docs/AI.md)。
 
@@ -241,14 +241,14 @@ cd frontend && npm run test:e2e:ai        # AI 面板浏览器 E2E（16 项）
 
 | 测试 | 数量 | 命令 | 结果 |
 |---|---|---|---|
-| 后端 JUnit（认证/白板/权限/协作/AI 校验 + 真实 WebSocket 传输层） | 52 | `cd backend && mvnw test`（需设置 `DB_PASSWORD`） | ✅ 全部通过 |
+| 后端 JUnit（认证/白板/权限/协作/AI 校验 + 真实 WebSocket 传输层） | 54 | `cd backend && mvnw test`（需设置 `DB_PASSWORD`） | ✅ 全部通过 |
 | API 冒烟（注册登录/CRUD/越权/分享/旧接口兼容） | 52 | `node scripts/api-smoke-test.mjs` | ✅ 全部通过 |
 | WebSocket 协作（房间/广播/去重/权限/隔离/重放） | 23 | `node scripts/ws-collab-test.mjs` | ✅ 全部通过 |
 | 浏览器 E2E（注册→绘图→保存→分享→双端协作→断线重连→远端光标→AI 面板） | 31 | `cd frontend && npm run test:e2e`（需后端 + dev server） | ✅ 全部通过 |
 | 分享权限 E2E（editor 分享链接编辑 / viewer 成员只读 / 非成员拒绝） | 13 | `cd frontend && npm run test:e2e:share`（需后端 + dev server） | ✅ 全部通过 |
-| AI 真实模型验证（**DeepSeek deepseek-chat**，2026-12-29） | 8 项接口 + 浏览器面板总结/问答 | `node scripts/ai-smoke-test.mjs` | ✅ 全部通过 |
-| AI 全链路集成（**Mock 提供方**，非真实模型） | 8 | `node scripts/ai-smoke-test.mjs` | ✅ 全部通过 |
-| AI 面板 E2E（**Mock 提供方**） | 16 | `cd frontend && npm run test:e2e:ai` | ✅ 全部通过 |
+| AI 真实模型验证（**DeepSeek deepseek-chat**，2026-12-29） | 11 项接口 + 浏览器面板总结/问答/整理 | `node scripts/ai-smoke-test.mjs` | ✅ 全部通过 |
+| AI 全链路集成（**Mock 提供方**，非真实模型） | 11 | `node scripts/ai-smoke-test.mjs` | ✅ 全部通过 |
+| AI 面板 E2E（**Mock 提供方**） | 20 | `cd frontend && npm run test:e2e:ai` | ✅ 全部通过 |
 | 前端生产构建 | — | `cd frontend && npm run build` | ✅ 通过 |
 
 测试细节与记录见 [docs/TESTING.md](docs/TESTING.md)。
@@ -290,13 +290,17 @@ docker compose up -d --build
 |---|
 | ![AI 真实模型](docs/screenshots/09-ai-real-deepseek.png) |
 
+| AI 智能整理（真实 DeepSeek）：分组框 + 标题 + 网格重排 + 逻辑连线 |
+|---|
+| ![AI 智能整理](docs/screenshots/10-ai-organize-real.png) |
+
 ## 已知问题与后续优化
 
 1. **AI 真实调用已验证**：真实 DeepSeek API（`deepseek-chat`）验证通过；部署时仍需配置你自己的 `AI_API_KEY`（成本与额度由你的模型账号决定）。AI 问答回复按纯文本展示，Markdown 标记（如 `**加粗**`）不会渲染为样式。
 2. **Docker 未在本机实际构建**：Docker 未安装；文件已按标准结构编写，需在安装 Docker 的环境执行 `docker compose up -d --build` 验证。
 3. **公网部署未执行**：需要云服务器 + 域名；步骤见 [docs/DEPLOY.md](docs/DEPLOY.md)。
 4. 协作冲突策略为「对象级最后写入生效」，未引入 CRDT/OT；同一对象并发编辑以最后到达的 `object:modified` 为准（适合本项目规模）。
-5. AI 整理的“目标位置”为组内相对布局整体平移到目标，不具备自动去重重叠能力。
+5. AI 整理会生成可删除的标注对象（分组框、标题、关系连线/箭头/标签，id 前缀 `ai-org-`），再次整理会自动替换旧标注，且这些标注不会进入下一次 AI 上下文；连线为直线（不做曲线/绕障），密集时可能穿过其他对象。
 6. 便签（Fabric Group）内的文本不支持双击就地编辑（可拖动/删除/重建）。
 7. 撤销/重做仅针对本端历史；远端事件不进入本地撤销栈，撤销后会以全量覆盖方式同步给其他人。
 8. 图片上传/贴图未实现（原项目也无此功能）。

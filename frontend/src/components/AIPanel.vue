@@ -121,7 +121,9 @@
 
       <!-- 智能整理 -->
       <section v-if="tab === 'organize'">
-        <p class="ai-desc">AI 按主题分组并给出新的摆放位置，先预览，确认后才会移动对象。</p>
+        <p class="ai-desc">
+          AI 按主题分组并识别对象间逻辑关系。确认后会把每组按网格重新排布，生成分组框/标题，并按关系绘制带箭头的连线。先预览，确认后才会修改画布。
+        </p>
         <button class="btn btn-primary btn-block" :disabled="busy.organize" @click="runOrganize">
           {{ busy.organize ? '分析白板中…' : '生成整理方案' }}
         </button>
@@ -136,6 +138,15 @@
               <span v-for="id in g.objectIds" :key="id" class="org-item">{{ previewObject(id) }}</span>
             </div>
           </div>
+          <template v-if="organizePlan.relations && organizePlan.relations.length">
+            <div class="ai-label">逻辑关系（{{ organizePlan.relations.length }} 条）</div>
+            <ul class="ai-list">
+              <li v-for="(r, ri) in organizePlan.relations" :key="ri">
+                {{ previewObject(r.fromId) }} → {{ previewObject(r.toId) }}<span v-if="r.label">（{{ r.label }}）</span>
+              </li>
+            </ul>
+          </template>
+          <div v-else class="ai-label">逻辑关系：未识别到明确的逻辑关系</div>
           <div class="org-actions">
             <button class="btn btn-ghost btn-sm" :disabled="busy.apply" @click="organizePlan = null">放弃</button>
             <button class="btn btn-success btn-sm" :disabled="busy.apply || !canEdit" @click="applyOrganize">
@@ -301,7 +312,9 @@ const applyOrganize = async () => {
       method: 'POST',
       body: { ...baseBody(), plan: organizePlan.value },
     })
-    toastSuccess(`整理已应用，移动了 ${res.moved} 个对象`)
+    toastSuccess(
+      `整理已应用：移动 ${res.moved} 个对象，生成 ${res.groups || 0} 个分组、${res.relations || 0} 条关系连线`,
+    )
     organizePlan.value = null
     emit('refreshed')
   } catch (e) {

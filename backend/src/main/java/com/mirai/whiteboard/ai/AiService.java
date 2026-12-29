@@ -19,11 +19,13 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.HashSet;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * AI 白板能力：总结、问答、思维导图、内容生成、智能整理（预览 + 应用）。
@@ -37,7 +39,13 @@ public class AiService {
     private static final int MAX_MINDMAP_NODES = 60;
     private static final int MAX_GENERATED_OBJECTS = 40;
     private static final int MAX_ORGANIZE_OBJECTS = 80;
+    private static final int MAX_ORGANIZE_RELATIONS = 20;
     private static final int MAX_HISTORY = 8;
+    /** 整理布局参数（像素） */
+    private static final double GROUP_PAD = 18;
+    private static final double GROUP_GAP = 26;
+    private static final double GROUP_TITLE_H = 34;
+    private static final double MAX_GROUP_WIDTH = 600;
 
     private final AiClient aiClient;
     private final CanvasContextExtractor extractor;
@@ -211,14 +219,17 @@ public class AiService {
         String objectsJson = toJson(objects);
 
         String system = """
-                你是白板整理助手。请将混乱的白板内容按主题分组，并给出每组新的位置（目标区域左上角坐标）。
+                你是白板整理助手。请将混乱的白板内容按主题分组、给出每组新的位置，并识别对象之间的逻辑关系。
                 只输出 JSON，不要 markdown 代码块。JSON 格式：
-                {"groups":[{"name":"分组名","objectIds":["id1","id2"],"targetLeft":80,"targetTop":80}],"note":"整理说明"}
+                {"groups":[{"name":"分组名","objectIds":["id1","id2"],"targetLeft":80,"targetTop":80}],
+                 "relations":[{"fromId":"id1","toId":"id2","label":"依赖"}],
+                 "note":"整理说明"}
                 要求：
-                1. objectIds 只能使用用户提供的对象 id；
+                1. objectIds 与 relations 只能使用用户提供的对象 id；fromId 与 toId 不能相同；
                 2. 每个对象最多出现在一个分组中；无法归类的可以不放进任何组；
-                3. targetLeft 范围 40-1400，targetTop 范围 40-800，组与组之间留出空间；
-                4. 组名简短（中文不超过 10 字），note 用一句话说明整理思路。""";
+                3. targetLeft 范围 40-1400，targetTop 范围 40-800；后端会把每组按网格重新排布，组与组之间请留出足够空间避免重叠；
+                4. relations 表示对象之间的逻辑关系（顺序/依赖/因果/包含等），最多 20 条；label 用不超过 6 个字说明关系类型；没有明确关系时返回空数组；
+                5. 组名简短（中文不超过 10 字），note 用一句话说明整理思路。""";
         String user = "当前白板对象（id/type/text/left/top）：\n" + objectsJson;
 
         String content = aiClient.chat(messages(system, user), true);
@@ -244,7 +255,16 @@ public class AiService {
 
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> groups = (List<Map<String, Object>>) plan.get("groups");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> relations = (List<Map<String, Object>>) plan.get("relations");
 
+        List<Object> objects = objectsList(content);
+        // 移除上一次 AI 整理生成的标注（分组框/标题/关系线），避免重复叠加
+        objects.removeIf(o -> o instanceof Map<?, ?> m && CanvasContextExtractor.isAnnotation(m));
+
+        List<Object> frames = new ArrayList<>();
+        List<Object> labels = new ArrayList<>();
+        List<double[]> placedBoxes = new ArrayList<>();
         int moved = 0;
         for (Map<String, Object> group : groups) {
             @SuppressWarnings("unchecked")
@@ -259,35 +279,122 @@ public class AiService {
             if (groupObjects.isEmpty()) {
                 continue;
             }
-            // 目标语义：该组围盒的左上角对齐到 targetLeft/targetTop（与提示词“目标区域左上角坐标”一致），
-            // 组内对象保持相对布局整体平移。
-            double minLeft = Double.POSITIVE_INFINITY;
-            double minTop = Double.POSITIVE_INFINITY;
-            for (Map<String, Object> obj : groupObjects) {
-                double[] box = objectTopLeft(obj);
-                minLeft = Math.min(minLeft, box[0]);
-                minTop = Math.min(minTop, box[1]);
+            // 保持阅读顺序：从上到下、从左到右
+            groupObjects.sort(Comparator
+                    .comparingDouble((Map<String, Object> o) -> CanvasContextExtractor.num(o.get("top")))
+                    .thenComparingDouble(o -> CanvasContextExtractor.num(o.get("left"))));
+            int n = groupObjects.size();
+            double[][] sizes = new double[n][];
+            double maxW = 0;
+            for (int i = 0; i < n; i++) {
+                sizes[i] = objectSize(groupObjects.get(i));
+                maxW = Math.max(maxW, sizes[i][0]);
             }
-            if (!Double.isFinite(minLeft) || !Double.isFinite(minTop)) {
-                continue;
+            // 列数：按单对象最大宽度自适应（每组尽量不超过 MAX_GROUP_WIDTH），最多 3 列
+            int colsByWidth = Math.max(1, (int) Math.floor(
+                    (MAX_GROUP_WIDTH - GROUP_PAD * 2 + GROUP_GAP) / (maxW + GROUP_GAP)));
+            int cols = Math.max(1, Math.min(3, Math.min(n, colsByWidth)));
+            int rows = (int) Math.ceil((double) n / cols);
+            double[] colWidths = new double[cols];
+            double[] rowHeights = new double[rows];
+            for (int i = 0; i < n; i++) {
+                int col = i % cols;
+                int row = i / cols;
+                colWidths[col] = Math.max(colWidths[col], sizes[i][0]);
+                rowHeights[row] = Math.max(rowHeights[row], sizes[i][1]);
             }
-            double deltaLeft = CanvasContextExtractor.num(group.get("targetLeft")) - minLeft;
-            double deltaTop = CanvasContextExtractor.num(group.get("targetTop")) - minTop;
-            for (Map<String, Object> obj : groupObjects) {
+            double boxW = GROUP_PAD * 2 + (cols - 1) * GROUP_GAP;
+            for (double w : colWidths) {
+                boxW += w;
+            }
+            double boxH = GROUP_TITLE_H + GROUP_PAD * 2 + (rows - 1) * GROUP_GAP;
+            for (double h : rowHeights) {
+                boxH += h;
+            }
+            double wantedLeft = clamp(CanvasContextExtractor.num(group.get("targetLeft")), 20, 1400);
+            double wantedTop = clamp(CanvasContextExtractor.num(group.get("targetTop")), 20, 800);
+            double[] pos = resolveBoxPosition(placedBoxes, wantedLeft, wantedTop, boxW, boxH);
+            double boxLeft = pos[0];
+            double boxTop = pos[1];
+            placedBoxes.add(new double[]{boxLeft, boxTop, boxW, boxH});
+            for (int i = 0; i < n; i++) {
+                Map<String, Object> obj = groupObjects.get(i);
+                int col = i % cols;
+                int row = i / cols;
+                double[] size = sizes[i];
+                // 组内按网格重新排布（按列宽/行高布局，对象在单元格内居中），不再是整体平移
+                double cellLeft = boxLeft + GROUP_PAD;
+                for (int c = 0; c < col; c++) {
+                    cellLeft += colWidths[c] + GROUP_GAP;
+                }
+                cellLeft += (colWidths[col] - size[0]) / 2;
+                double cellTop = boxTop + GROUP_TITLE_H + GROUP_PAD;
+                for (int r = 0; r < row; r++) {
+                    cellTop += rowHeights[r] + GROUP_GAP;
+                }
+                cellTop += (rowHeights[row] - size[1]) / 2;
+                double[] corner = objectTopLeft(obj);
+                double deltaLeft = cellLeft - corner[0];
+                double deltaTop = cellTop - corner[1];
                 obj.put("left", round1(CanvasContextExtractor.num(obj.get("left")) + deltaLeft));
                 obj.put("top", round1(CanvasContextExtractor.num(obj.get("top")) + deltaTop));
                 moved++;
             }
+            frames.add(rectObject("ai-org-frame-" + UUID.randomUUID(), boxLeft, boxTop, boxW, boxH,
+                    "rgba(52,152,219,0.05)", "#cfdae6", 1, 10));
+            labels.add(textObject("ai-org-label-" + UUID.randomUUID(), String.valueOf(group.get("name")),
+                    boxLeft + GROUP_PAD, boxTop + 7, 18, "#2471a3"));
         }
         if (moved == 0) {
             throw BizException.badRequest("整理方案中没有可移动的对象");
         }
+        // 逻辑关系连线：所有对象排布完成后再按最终中心点生成
+        List<Object> relationObjects = new ArrayList<>();
+        int relationCount = 0;
+        for (Map<String, Object> relation : relations) {
+            Map<String, Object> from = CanvasContextExtractor.findById(content, String.valueOf(relation.get("fromId")));
+            Map<String, Object> to = CanvasContextExtractor.findById(content, String.valueOf(relation.get("toId")));
+            if (from == null || to == null) {
+                continue;
+            }
+            double[] fc = objectCenter(from);
+            double[] tc = objectCenter(to);
+            // 连线从对象边缘出发，避免穿过文字/图形中心
+            double[] start = edgePoint(from, fc, tc);
+            double[] end = edgePoint(to, tc, fc);
+            double dx = end[0] - start[0];
+            double dy = end[1] - start[1];
+            double len = Math.hypot(dx, dy);
+            if (len < 1) {
+                continue;
+            }
+            relationObjects.add(lineObject("ai-org-line-" + UUID.randomUUID(), start, end, "#2e86c1", 2.5));
+            relationObjects.add(triangleObject("ai-org-arrow-" + UUID.randomUUID(),
+                    end[0] - dx / len * 9, end[1] - dy / len * 9,
+                    Math.toDegrees(Math.atan2(dy, dx)) + 90, "#2e86c1"));
+            String label = CanvasContextExtractor.str(relation.get("label"));
+            if (label != null && !label.isBlank()) {
+                relationObjects.add(textObject("ai-org-rel-label-" + UUID.randomUUID(), label,
+                        (start[0] + end[0]) / 2 + 6, (start[1] + end[1]) / 2 - 10, 11, "#5d6d7e"));
+            }
+            relationCount++;
+        }
+        // 分组框放在最底层，标题与关系连线放在最上层
+        if (!frames.isEmpty()) {
+            objects.addAll(0, frames);
+        }
+        objects.addAll(labels);
+        objects.addAll(relationObjects);
+
         whiteboardMapper.updateContent(req.boardId(), content);
         collaborationService.notifyReload(req.boardId());
-        log.info("AI 整理已应用: boardId={}, user={}, moved={}", req.boardId(), userId, moved);
+        log.info("AI 整理已应用: boardId={}, user={}, moved={}, groups={}, relations={}",
+                req.boardId(), userId, moved, groups.size(), relationCount);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("moved", moved);
         result.put("groups", groups.size());
+        result.put("relations", relationCount);
+        result.put("annotations", frames.size() + labels.size() + relationObjects.size());
         result.put("note", plan.get("note"));
         return result;
     }
@@ -341,8 +448,40 @@ public class AiService {
                     ? BizException.aiError("AI 未能给出有效的整理方案，请重试")
                     : BizException.badRequest("整理方案中没有当前白板的有效对象");
         }
+        // 逻辑关系校验：端点必须是白板内真实对象、不能自连、去重、最多 20 条
+        List<Map<String, Object>> relations = new ArrayList<>();
+        Object relationsObj = raw.get("relations");
+        if (relationsObj instanceof List<?> relationList) {
+            Set<String> seen = new HashSet<>();
+            for (Object r : relationList) {
+                if (relations.size() >= MAX_ORGANIZE_RELATIONS) {
+                    break;
+                }
+                if (!(r instanceof Map<?, ?> rm)) {
+                    continue;
+                }
+                String fromId = rm.get("fromId") == null ? null : String.valueOf(rm.get("fromId"));
+                String toId = rm.get("toId") == null ? null : String.valueOf(rm.get("toId"));
+                if (fromId == null || toId == null || fromId.equals(toId)) {
+                    continue;
+                }
+                if (!seen.add(fromId + "->" + toId)) {
+                    continue;
+                }
+                if (CanvasContextExtractor.findById(content, fromId) == null
+                        || CanvasContextExtractor.findById(content, toId) == null) {
+                    continue;
+                }
+                Map<String, Object> relation = new LinkedHashMap<>();
+                relation.put("fromId", fromId);
+                relation.put("toId", toId);
+                relation.put("label", strOr(rm.get("label"), ""));
+                relations.add(relation);
+            }
+        }
         Map<String, Object> plan = new LinkedHashMap<>();
         plan.put("groups", groups);
+        plan.put("relations", relations);
         plan.put("note", strOr(raw.get("note"), ""));
         return plan;
     }
@@ -600,5 +739,222 @@ public class AiService {
             return n.doubleValue();
         }
         return 1.0;
+    }
+
+    private static double[] objectSize(Map<String, Object> obj) {
+        double width = Math.max(0, CanvasContextExtractor.num(obj.get("width")) * scaleOf(obj.get("scaleX")));
+        double height = Math.max(0, CanvasContextExtractor.num(obj.get("height")) * scaleOf(obj.get("scaleY")));
+        if ((width <= 0 || height <= 0)) {
+            String text = CanvasContextExtractor.str(obj.get("text"));
+            if (text != null && !text.isBlank()) {
+                double fontSize = CanvasContextExtractor.num(obj.get("fontSize"));
+                if (fontSize <= 0) {
+                    fontSize = 16;
+                }
+                String[] lines = text.split("\n", -1);
+                int maxChars = 0;
+                for (String line : lines) {
+                    maxChars = Math.max(maxChars, line.length());
+                }
+                if (width <= 0) {
+                    width = Math.max(40, maxChars * fontSize * 0.95);
+                }
+                if (height <= 0) {
+                    height = Math.max(fontSize * 1.3, lines.length * fontSize * 1.3);
+                }
+            }
+        }
+        // 无尺寸信息的对象（如外部导入的 JSON）给一个保守尺寸，避免全部叠在同一格
+        if (width <= 0) {
+            width = 60;
+        }
+        if (height <= 0) {
+            height = 24;
+        }
+        return new double[]{width, height};
+    }
+
+    /**
+     * 计算从对象中心朝目标点方向、与对象包围盒边界的交点（连线起止点）。
+     */
+    private static double[] edgePoint(Map<String, Object> obj, double[] center, double[] toward) {
+        double[] corner = objectTopLeft(obj);
+        double[] size = objectSize(obj);
+        double dx = toward[0] - center[0];
+        double dy = toward[1] - center[1];
+        if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) {
+            return center;
+        }
+        double tMin = Double.POSITIVE_INFINITY;
+        if (Math.abs(dx) > 1e-6) {
+            double boundaryX = dx > 0 ? corner[0] + size[0] : corner[0];
+            double t = (boundaryX - center[0]) / dx;
+            if (t > 0) {
+                tMin = Math.min(tMin, t);
+            }
+        }
+        if (Math.abs(dy) > 1e-6) {
+            double boundaryY = dy > 0 ? corner[1] + size[1] : corner[1];
+            double t = (boundaryY - center[1]) / dy;
+            if (t > 0) {
+                tMin = Math.min(tMin, t);
+            }
+        }
+        if (!Double.isFinite(tMin)) {
+            return center;
+        }
+        tMin = Math.min(tMin, 1.0);
+        return new double[]{center[0] + dx * tMin, center[1] + dy * tMin};
+    }
+
+    /**
+     * 自动避让组间重叠：以 AI 给出的目标位置为起点，若与已放置的分组框重叠，
+     * 则向下（必要时换到右侧列）移动，直到不重叠。
+     */
+    private static double[] resolveBoxPosition(List<double[]> placed, double x, double y,
+                                               double width, double height) {
+        final double gap = 24;
+        final double min = 20;
+        final double maxRight = 1200 - min;
+        final double maxBottom = 800 - min;
+        // 先尽量放进画布范围
+        if (width <= maxRight - min) {
+            x = Math.min(Math.max(x, min), maxRight - width);
+        } else {
+            x = min;
+        }
+        if (height <= maxBottom - min) {
+            y = Math.min(Math.max(y, min), maxBottom - height);
+        } else {
+            y = min;
+        }
+        for (int attempt = 0; attempt < 80; attempt++) {
+            double[] hit = null;
+            for (double[] p : placed) {
+                boolean overlapX = x < p[0] + p[2] + gap && x + width + gap > p[0];
+                boolean overlapY = y < p[1] + p[3] + gap && y + height + gap > p[1];
+                if (overlapX && overlapY) {
+                    hit = p;
+                    break;
+                }
+            }
+            if (hit == null) {
+                break;
+            }
+            // 优先放到冲突组下方；下方放不下则换到其右侧列
+            double belowY = hit[1] + hit[3] + gap;
+            if (belowY + height <= maxBottom) {
+                y = belowY;
+            } else {
+                double rightX = hit[0] + hit[2] + gap;
+                if (rightX + width <= maxRight) {
+                    x = rightX;
+                    y = min;
+                } else {
+                    y = belowY;
+                }
+            }
+        }
+        return new double[]{x, y};
+    }
+
+    private static double[] objectCenter(Map<String, Object> obj) {
+        double[] corner = objectTopLeft(obj);
+        double[] size = objectSize(obj);
+        return new double[]{corner[0] + size[0] / 2, corner[1] + size[1] / 2};
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> objectsList(Map<String, Object> content) {
+        Object value = content.get("objects");
+        if (value instanceof List<?> list) {
+            return (List<Object>) list;
+        }
+        List<Object> list = new ArrayList<>();
+        content.put("objects", list);
+        return list;
+    }
+
+    /** 生成分组框 Fabric JSON（不参与交互，置于最底层） */
+    private static Map<String, Object> rectObject(String id, double left, double top, double width, double height,
+                                                  String fill, String stroke, double strokeWidth, double radius) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("type", "rect");
+        m.put("id", id);
+        m.put("left", round1(left));
+        m.put("top", round1(top));
+        m.put("width", round1(width));
+        m.put("height", round1(height));
+        m.put("fill", fill);
+        m.put("stroke", stroke);
+        m.put("strokeWidth", strokeWidth);
+        m.put("rx", radius);
+        m.put("ry", radius);
+        m.put("selectable", false);
+        m.put("evented", false);
+        return m;
+    }
+
+    /** 生成文本标注 Fabric JSON（分组标题、关系标签） */
+    private static Map<String, Object> textObject(String id, String text, double left, double top,
+                                                  int fontSize, String fill) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("type", "i-text");
+        m.put("id", id);
+        m.put("text", text);
+        m.put("left", round1(left));
+        m.put("top", round1(top));
+        m.put("fontSize", fontSize);
+        m.put("fill", fill);
+        m.put("fontFamily", "Microsoft Yahei, sans-serif");
+        m.put("selectable", true);
+        return m;
+    }
+
+    /** 生成关系连线（Fabric Line 的 x1..y2 为相对中心的局部坐标） */
+    private static Map<String, Object> lineObject(String id, double[] from, double[] to,
+                                                  String stroke, double strokeWidth) {
+        double width = Math.abs(to[0] - from[0]);
+        double height = Math.abs(to[1] - from[1]);
+        double x1 = from[0] <= to[0] ? -width / 2 : width / 2;
+        double x2 = -x1;
+        double y1 = from[1] <= to[1] ? -height / 2 : height / 2;
+        double y2 = -y1;
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("type", "line");
+        m.put("id", id);
+        m.put("x1", round1(x1));
+        m.put("y1", round1(y1));
+        m.put("x2", round1(x2));
+        m.put("y2", round1(y2));
+        m.put("width", round1(width));
+        m.put("height", round1(height));
+        m.put("left", round1((from[0] + to[0]) / 2));
+        m.put("top", round1((from[1] + to[1]) / 2));
+        m.put("originX", "center");
+        m.put("originY", "center");
+        m.put("stroke", stroke);
+        m.put("strokeWidth", strokeWidth);
+        m.put("selectable", true);
+        return m;
+    }
+
+    /** 生成关系箭头（三角形，默认朝上，旋转到连线方向） */
+    private static Map<String, Object> triangleObject(String id, double centerX, double centerY,
+                                                      double angleDeg, String fill) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("type", "triangle");
+        m.put("id", id);
+        m.put("left", round1(centerX));
+        m.put("top", round1(centerY));
+        m.put("width", 16);
+        m.put("height", 16);
+        m.put("fill", fill);
+        m.put("angle", round1(angleDeg));
+        m.put("originX", "center");
+        m.put("originY", "center");
+        m.put("selectable", false);
+        m.put("evented", false);
+        return m;
     }
 }

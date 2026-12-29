@@ -190,23 +190,37 @@ class AiServiceTest {
                 {"groups":[
                   {"name":"学习","objectIds":["o1","o2","ghost"],"targetLeft":80,"targetTop":80},
                   {"name":"上线","objectIds":["o1","o3"],"targetLeft":900,"targetTop":700}
-                ],"note":"按主题分组"}""");
+                ],
+                "relations":[
+                  {"fromId":"o1","toId":"o2","label":"包含"},
+                  {"fromId":"o2","toId":"o2","label":"自连"},
+                  {"fromId":"o1","toId":"o2","label":"重复"},
+                  {"fromId":"ghost","toId":"o1","label":"无效"},
+                  {"fromId":"o2","toId":"o3","label":"影响"}
+                ],
+                "note":"按主题分组"}""");
 
         Map<String, Object> plan = service.organize(new AiBoardRequest("b1", null), 1L);
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> groups = (List<Map<String, Object>>) plan.get("groups");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> relations = (List<Map<String, Object>>) plan.get("relations");
 
         assertThat(groups).hasSize(2);
         assertThat((List<String>) groups.get(0).get("objectIds")).containsExactly("o1", "o2");
         // "ghost" 被过滤，o1 不能同时出现在两个分组
         assertThat((List<String>) groups.get(1).get("objectIds")).containsExactly("o3");
+        // 关系：自连/重复/不存在端点被过滤
+        assertThat(relations).hasSize(2);
+        assertThat(relations.get(0)).containsEntry("fromId", "o1").containsEntry("toId", "o2").containsEntry("label", "包含");
+        assertThat(relations.get(1)).containsEntry("fromId", "o2").containsEntry("toId", "o3").containsEntry("label", "影响");
         assertThat(plan.get("note")).isEqualTo("按主题分组");
         assertThat(plan.get("boardId")).isEqualTo("b1");
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void applyOrganizeMovesObjectsAndPersists() {
+    void applyOrganizeGridLayoutAndGroupAnnotations() {
         Map<String, Object> plan = new LinkedHashMap<>();
         plan.put("groups", List.of(Map.of(
                 "name", "汇总",
@@ -219,22 +233,33 @@ class AiServiceTest {
                 new AiApplyRequest("b1", plan, null), 1L);
 
         assertThat(result.get("moved")).isEqualTo(2);
+        assertThat(result.get("groups")).isEqualTo(1);
+        assertThat(result.get("relations")).isEqualTo(0);
+        assertThat(result.get("annotations")).isEqualTo(2); // 分组框 + 分组标题
         verify(collaborationService).notifyReload("b1");
         ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
         verify(whiteboardMapper).updateContent(eq("b1"), captor.capture());
-        List<Map<String, Object>> after = CanvasContextExtractor.objects(captor.getValue());
+        List<Map<String, Object>> all = CanvasContextExtractor.objects(captor.getValue());
+        List<Map<String, Object>> after = all.stream()
+                .filter(o -> !CanvasContextExtractor.isAnnotation(o)).toList();
         Map<String, Object> o1 = after.stream().filter(o -> "o1".equals(o.get("id"))).findFirst().orElseThrow();
         Map<String, Object> o2 = after.stream().filter(o -> "o2".equals(o.get("id"))).findFirst().orElseThrow();
-        // 组围盒左上角 = min(10,100), min(20,100) = (10,20) → 目标 (500,300)：位移 (+490,+280)
-        assertThat(CanvasContextExtractor.num(o1.get("left"))).isEqualTo(500.0);
-        assertThat(CanvasContextExtractor.num(o1.get("top"))).isEqualTo(300.0);
-        assertThat(CanvasContextExtractor.num(o2.get("left"))).isEqualTo(590.0);
-        assertThat(CanvasContextExtractor.num(o2.get("top"))).isEqualTo(380.0);
+        // 测试对象无宽高：o1 按文本估算（9 字×16×0.95=136.8, 高 20.8），o2 兜底 60×24；
+        // 网格 2 列：maxW=136.8, maxH=24；单元格起点 (518, 352)
+        assertThat(CanvasContextExtractor.num(o1.get("left"))).isEqualTo(518.0);
+        assertThat(CanvasContextExtractor.num(o1.get("top"))).isEqualTo(353.6);
+        // 第二列按列宽：518 + 列宽136.8 + 26 = 680.8
+        assertThat(CanvasContextExtractor.num(o2.get("left"))).isEqualTo(680.8);
+        assertThat(CanvasContextExtractor.num(o2.get("top"))).isEqualTo(352.0);
+        // 标注：分组框在最底层、标题在最上层
+        assertThat(all.get(0).get("id").toString()).startsWith("ai-org-frame-");
+        assertThat(all.stream().anyMatch(o -> String.valueOf(o.get("id")).startsWith("ai-org-label-"))).isTrue();
+        assertThat(CanvasContextExtractor.isAnnotation(all.get(0))).isTrue();
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void applyOrganizeAlignsGroupBoundingBoxTopLeftWithSizeAndOrigin() {
+    void applyOrganizeGridLayoutWithSizeOriginAndRelations() {
         Map<String, Object> o1 = obj("i-text", "A", 100, 100, "p1");
         o1.put("width", 80);
         o1.put("height", 20);
@@ -254,18 +279,120 @@ class AiServiceTest {
                 "objectIds", List.of("p1", "p2"),
                 "targetLeft", 500,
                 "targetTop", 300)));
+        plan.put("relations", List.of(Map.of("fromId", "p1", "toId", "p2", "label", "依赖")));
+        Map<String, Object> result = service.applyOrganize(new AiApplyRequest("b1", plan, null), 1L);
+
+        assertThat(result.get("relations")).isEqualTo(1);
+        assertThat(result.get("annotations")).isEqualTo(5); // 1 框 + 1 标题 + 1 线 + 1 箭头 + 1 关系标签
+        ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(whiteboardMapper).updateContent(eq("b1"), captor.capture());
+        List<Map<String, Object>> all = CanvasContextExtractor.objects(captor.getValue());
+        List<Map<String, Object>> real = all.stream()
+                .filter(o -> !CanvasContextExtractor.isAnnotation(o)).toList();
+        Map<String, Object> a1 = real.stream().filter(o -> "p1".equals(o.get("id"))).findFirst().orElseThrow();
+        Map<String, Object> a2 = real.stream().filter(o -> "p2".equals(o.get("id"))).findFirst().orElseThrow();
+        // 按列宽/行高布局：列宽 [80,120]、行高 [30]；p1 左上角 = (500+18, 300+34+18+(30-20)/2) = (518,357)
+        assertThat(CanvasContextExtractor.num(a1.get("left"))).isEqualTo(518.0);
+        assertThat(CanvasContextExtractor.num(a1.get("top"))).isEqualTo(357.0);
+        // p2 origin=center：包围盒左上角 = (500+18+80+26, 300+34+18) = (624,352) → 中心 (684,367)
+        assertThat(CanvasContextExtractor.num(a2.get("left"))).isEqualTo(684.0);
+        assertThat(CanvasContextExtractor.num(a2.get("top"))).isEqualTo(367.0);
+
+        Map<String, Object> frame = all.stream()
+                .filter(o -> String.valueOf(o.get("id")).startsWith("ai-org-frame-")).findFirst().orElseThrow();
+        assertThat(CanvasContextExtractor.num(frame.get("left"))).isEqualTo(500.0);
+        assertThat(CanvasContextExtractor.num(frame.get("top"))).isEqualTo(300.0);
+        // boxW = 18*2 + 80 + 120 + 26 = 262；boxH = 34 + 18*2 + 30 = 100
+        assertThat(CanvasContextExtractor.num(frame.get("width"))).isEqualTo(262.0);
+        assertThat(CanvasContextExtractor.num(frame.get("height"))).isEqualTo(100.0);
+        assertThat(frame.get("selectable")).isEqualTo(false);
+
+        Map<String, Object> label = all.stream()
+                .filter(o -> String.valueOf(o.get("id")).startsWith("ai-org-label-")).findFirst().orElseThrow();
+        assertThat(label.get("text")).isEqualTo("组");
+        assertThat(CanvasContextExtractor.num(label.get("left"))).isEqualTo(518.0);
+
+        Map<String, Object> line = all.stream()
+                .filter(o -> String.valueOf(o.get("id")).startsWith("ai-org-line-")).findFirst().orElseThrow();
+        assertThat(line.get("type")).isEqualTo("line");
+        // 连线裁到对象边缘：p1 右边缘 x=598、p2 左边缘 x=624 → 线宽 26，中点 x=611
+        assertThat(CanvasContextExtractor.num(line.get("width"))).isEqualTo(26.0);
+        assertThat(CanvasContextExtractor.num(line.get("left"))).isEqualTo(611.0);
+        Map<String, Object> arrow = all.stream()
+                .filter(o -> String.valueOf(o.get("id")).startsWith("ai-org-arrow-")).findFirst().orElseThrow();
+        assertThat(arrow.get("type")).isEqualTo("triangle");
+        assertThat(CanvasContextExtractor.num(arrow.get("angle"))).isEqualTo(90.0);
+        Map<String, Object> relLabel = all.stream()
+                .filter(o -> String.valueOf(o.get("id")).startsWith("ai-org-rel-label-")).findFirst().orElseThrow();
+        assertThat(relLabel.get("text")).isEqualTo("依赖");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void applyOrganizeRemovesPreviousAnnotationsOnReapply() {
+        Map<String, Object> plan = new LinkedHashMap<>();
+        plan.put("groups", List.of(Map.of(
+                "name", "汇总",
+                "objectIds", List.of("o1", "o2"),
+                "targetLeft", 500,
+                "targetTop", 300)));
+        plan.put("relations", List.of(Map.of("fromId", "o1", "toId", "o2", "label", "包含")));
+
+        service.applyOrganize(new AiApplyRequest("b1", plan, null), 1L);
+        ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(whiteboardMapper).updateContent(eq("b1"), captor.capture());
+        Map<String, Object> firstContent = captor.getValue();
+        long firstAnnotations = CanvasContextExtractor.objects(firstContent).stream()
+                .filter(CanvasContextExtractor::isAnnotation).count();
+        assertThat(firstAnnotations).isEqualTo(5);
+
+        // 用第一次应用后的内容再次应用：旧标注应被移除，不会叠加
+        board.setContent(firstContent);
+        service.applyOrganize(new AiApplyRequest("b1", plan, null), 1L);
+        verify(whiteboardMapper, org.mockito.Mockito.times(2)).updateContent(eq("b1"), captor.capture());
+        Map<String, Object> secondContent = captor.getAllValues().get(1);
+        long secondAnnotations = CanvasContextExtractor.objects(secondContent).stream()
+                .filter(CanvasContextExtractor::isAnnotation).count();
+        assertThat(secondAnnotations).isEqualTo(5);
+        List<Map<String, Object>> real = CanvasContextExtractor.objects(secondContent).stream()
+                .filter(o -> !CanvasContextExtractor.isAnnotation(o)).toList();
+        assertThat(real).hasSize(3); // o1, o2, o3 原始对象全部保留
+    }
+
+    @Test
+    void applyOrganizeAvoidsOverlappingGroups() {
+        Map<String, Object> c1 = obj("i-text", "第一组内容", 50, 50, "g1");
+        c1.put("width", 100);
+        c1.put("height", 40);
+        Map<String, Object> c2 = obj("i-text", "第二组内容", 300, 50, "g2");
+        c2.put("width", 100);
+        c2.put("height", 40);
+        Map<String, Object> content = new LinkedHashMap<>();
+        content.put("objects", new ArrayList<Object>(List.of(c1, c2)));
+        board.setContent(content);
+
+        Map<String, Object> plan = new LinkedHashMap<>();
+        plan.put("groups", List.of(
+                Map.of("name", "A", "objectIds", List.of("g1"), "targetLeft", 100, "targetTop", 100),
+                // 与 A 的目标区域重叠：单对象组尺寸 136×110
+                Map.of("name", "B", "objectIds", List.of("g2"), "targetLeft", 150, "targetTop", 130)));
+
         service.applyOrganize(new AiApplyRequest("b1", plan, null), 1L);
 
         ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
         verify(whiteboardMapper).updateContent(eq("b1"), captor.capture());
-        List<Map<String, Object>> after = CanvasContextExtractor.objects(captor.getValue());
-        // 组围盒左上角 = min(100, 220-60) = 100, min(100, 160-15) = 100 → 位移 (+400,+200)
-        Map<String, Object> a1 = after.stream().filter(o -> "p1".equals(o.get("id"))).findFirst().orElseThrow();
-        Map<String, Object> a2 = after.stream().filter(o -> "p2".equals(o.get("id"))).findFirst().orElseThrow();
-        assertThat(CanvasContextExtractor.num(a1.get("left"))).isEqualTo(500.0);
-        assertThat(CanvasContextExtractor.num(a1.get("top"))).isEqualTo(300.0);
-        assertThat(CanvasContextExtractor.num(a2.get("left"))).isEqualTo(620.0);
-        assertThat(CanvasContextExtractor.num(a2.get("top"))).isEqualTo(360.0);
+        List<Map<String, Object>> frames = CanvasContextExtractor.objects(captor.getValue()).stream()
+                .filter(o -> String.valueOf(o.get("id")).startsWith("ai-org-frame-")).toList();
+        assertThat(frames).hasSize(2);
+        assertThat(CanvasContextExtractor.num(frames.get(0).get("left"))).isEqualTo(100.0);
+        assertThat(CanvasContextExtractor.num(frames.get(0).get("top"))).isEqualTo(100.0);
+        // 第二组被自动下移：A 底部 210 + 间距 24 = 234
+        assertThat(CanvasContextExtractor.num(frames.get(1).get("left"))).isEqualTo(150.0);
+        assertThat(CanvasContextExtractor.num(frames.get(1).get("top"))).isEqualTo(234.0);
+        // 两组框不再重叠
+        assertThat(CanvasContextExtractor.num(frames.get(1).get("top")))
+                .isGreaterThan(CanvasContextExtractor.num(frames.get(0).get("top"))
+                        + CanvasContextExtractor.num(frames.get(0).get("height")));
     }
 
     @Test

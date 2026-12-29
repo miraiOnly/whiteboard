@@ -74,10 +74,18 @@ function organize(userPrompt) {
     const half = Math.ceil(ids.length / 2)
     groups.push({ name: 'Mock 分组一', objectIds: ids.slice(0, half), targetLeft: 80, targetTop: 80 })
     if (ids.length > half) {
-      groups.push({ name: 'Mock 分组二', objectIds: ids.slice(half), targetLeft: 80, targetTop: 420 })
+      groups.push({ name: 'Mock 分组二', objectIds: ids.slice(half), targetLeft: 80, targetTop: 480 })
     }
   }
-  return { groups, note: 'Mock 整理：按对象顺序分为两组' }
+  // 逻辑关系（用于验证关系连线）：首两个对象、以及第二组首尾对象
+  const relations = []
+  if (ids.length >= 2) {
+    relations.push({ fromId: ids[0], toId: ids[1], label: '关联' })
+  }
+  if (ids.length >= 4) {
+    relations.push({ fromId: ids[2], toId: ids[ids.length - 1], label: '后续' })
+  }
+  return { groups, relations, note: 'Mock 整理：按对象顺序分为两组，并标注两条逻辑关系' }
 }
 
 const server = http.createServer((req, res) => {
